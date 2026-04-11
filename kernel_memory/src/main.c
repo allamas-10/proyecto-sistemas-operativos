@@ -1,6 +1,6 @@
-#include <utils/hello.h>
+#include "../../utils/src/utils/hello.h"
 
-int main(int argc, char* argv[]) {
-    saludar("kernel_memory");
-    return 0;
+int main(int argc, char *argv[]) {
+  saludar("kernel_memory");
+  return 0;
 }
