@@ -17,6 +17,9 @@ int iniciar_servidor(char *puerto){
 
     int fd_escucha = socket(server_info->ai_family, server_info->ai_socktype, server_info->ai_protocol);
 
+    int opt = 1;
+    setsockopt(fd_escucha, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
     err = bind(fd_escucha, server_info->ai_addr, server_info->ai_addrlen);
 
     err = listen(fd_escucha, SOMAXCONN);
