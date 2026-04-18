@@ -8,5 +8,6 @@ int main(int argc, char* argv[]) {
         return -1;
     }
     printf("Iniciando Kernel Memory con config: %s\n", argv[1]);
+    
     return 0;
 }
