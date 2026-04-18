@@ -21,9 +21,6 @@ int iniciar_servidor(char *puerto) {
   int opt = 1;
   setsockopt(fd_escucha, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
-  err = bind(fd_escucha, server_info->ai_addr, server_info->ai_addrlen);
-
-  setsockopt(fd_escucha, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
   if (bind(fd_escucha, server_info->ai_addr, server_info->ai_addrlen) == -1) {
     close(fd_escucha);

@@ -49,12 +49,12 @@ int main(int argc, char* argv[]) {
     }
     
     if (!seguir_corriendo) {
-        log_info(log_sc, "Abortando conexión por solicitud del usuario.");
+        log_info(log_sc, "Abortando conexión por solicitud del usuario.\n");
         finalizar_sc(&config_sc, &log_sc, -1, fd_kernelmemory);
         return EXIT_SUCCESS; 
     }
 
-    log_info(log_sc, "## Conectado a Kernel Memory");
+    log_info(log_sc, "## Conectado a Kernel Memory\n");
     
     
     char* port_escucha = config_get_string_value(config_sc, "PORT");
