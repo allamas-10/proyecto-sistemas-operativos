@@ -24,16 +24,19 @@ int main(int argc, char* argv[]) {
             fprintf(stderr,"error al leer archivo de config\n");
             return EXIT_FAILURE;
         }
-    // 1. Construir el nombre del archivo
+    //  Construir el nombre del archivo
     char log_path[64];
     snprintf(log_path, sizeof(log_path), "cpu_%s.log", cpu_id);
 
-    // 2. crear logger 
+    // crear logger 
     logger = log_create(log_path, "CPU", true, log_level_from_string(config_get_string_value(config, "LOG_LEVEL")));
     
     
     
     //conexion con modulos
     int fd_scheduler = conectar_a_modulo("SCHEDULER");
+    enviar_handshake(fd_scheduler,cpu_id);
+
     int fd_memory    = conectar_a_modulo("MEMORY");
+    enviar_handshake(fd_memory,cpu_id);
 }
