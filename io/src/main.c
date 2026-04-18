@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include "conexion/conexion.h"
 #include "inicializacion/inicializacion_IO.h"
 
@@ -22,7 +23,8 @@ int main(int argc, char* argv[]) {
     int puerto = config_get_int_value(config,"PUERTO_KERNEL_SCHEDULER");   // Leo del archivo el puerto y la ip
     char* ip = config_get_string_value(config,"IP_KERNEL_SCHEDULER"); 
     
-    int socket_ks = conectar_kernel_scheduler(ip,puerto,logger);           // Creo el socket y lo conecto
+    int socket_ks = conectar_kernel_scheduler(ip,puerto,logger);
+            // Creo el socket y lo conecto
 
 
 
@@ -36,6 +38,7 @@ int main(int argc, char* argv[]) {
 
 
     log_info(logger, "Finalizando módulo IO");
+    close(socket_ks);
     io_finalizar(config,logger);
     return 0;
 }

@@ -8,13 +8,13 @@
 void io_inicializar(char* ruta_config, t_config** config, t_log** logger){
 *config = config_create(ruta_config);
     if(*config == NULL){
-        printf("No se pudo abrir el archivo de config %s", ruta_config);
+        printf("No se pudo abrir el archivo de config %s\n", ruta_config);
         return;
     }
 
     char* nivel_log = config_get_string_value(*config,"LOG_LEVEL");
     if(nivel_log == NULL){
-        printf("Falta LOG_LEVEL en el archivo .config");
+        printf("Falta LOG_LEVEL en el archivo .config\n");
         return;
     }
     
@@ -22,7 +22,7 @@ void io_inicializar(char* ruta_config, t_config** config, t_log** logger){
 
     *logger = log_create("io.log","IO",true,nivel);      // CREO LOGGER
     if(*logger == NULL){
-        printf("Error al crear log");
+        printf("Error al crear log\n");
         return;
     }
     log_info(*logger, "## Config y logger inicializados correctamente.");
@@ -37,3 +37,13 @@ void io_finalizar(t_config *config, t_log *logger) {
         config_destroy(config);
     }
 }
+
+
+
+
+
+
+
+
+
+
