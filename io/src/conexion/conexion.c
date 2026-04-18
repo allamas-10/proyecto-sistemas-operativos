@@ -18,12 +18,10 @@
     log_info(logger,"## Conectado a Kernel Scheduler");
 
     
-    op_code cod_op = OP_IO;
-    send(socket_ks,&cod_op,sizeof(cod_op),0);
-    int32_t resultado;
-    recv(socket_ks,&resultado,sizeof(int32_t),MSG_WAITALL);
-
-    if(resultado == -1){
+    int32_t handshake;
+    send(socket_ks,&handshake,sizeof(int32_t),0);
+    recv(socket_ks,&handshake,sizeof(int32_t),MSG_WAITALL);
+    if(handshake == -1){
         printf("Error, en handshake con Kernel Scheduler");
         return -1;
     }

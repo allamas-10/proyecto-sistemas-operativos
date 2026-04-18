@@ -68,7 +68,6 @@ void atender_cliente(void* args){
 
         log_error(logger, "error: codigo de operacion desconocida");
         send(socket_cliente, &resultError, sizeof(resultError), 0);
-        close(socket_cliente);
         break;
     }
     return;

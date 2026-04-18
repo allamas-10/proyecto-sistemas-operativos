@@ -1,7 +1,6 @@
 #ifndef SERVIDOR_H_
 #define SERVIDOR_H_
 
-#include <utils/hello.h>
 #include <stdio.h>
 #include <commons/log.h>
 #include <commons/config.h>
@@ -12,6 +11,13 @@
 #include <signal.h>
 
 extern volatile sig_atomic_t seguir_corriendo;
+
+typedef enum{
+    OP_MENSAJE,
+    OP_PAQUETE,
+    OP_CPU,
+    OP_IO
+} op_code;
 
 typedef struct{
     int fd_cliente;

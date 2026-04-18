@@ -38,7 +38,7 @@ int main(int argc, char* argv[]) {
     
     int fd_kernelmemory = -1;
     //Se queda esperando hasta conectarse con el modulo de memory
-    /*while(fd_kernelmemory == -1 && seguir_corriendo){
+    while(fd_kernelmemory == -1 && seguir_corriendo){
 
         fd_kernelmemory = crear_conexion(ip_kernelmemory, port_kernelmemory);
 
@@ -55,7 +55,7 @@ int main(int argc, char* argv[]) {
     }
 
     log_info(log_sc, "## Conectado a Kernel Memory");
-    */
+    
     
     char* port_escucha = config_get_string_value(config_sc, "PORT");
     if(strcmp(port_escucha, "") == 0){

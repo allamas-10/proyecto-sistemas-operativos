@@ -9,13 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef enum{
-    OP_CPU,
-    OP_IO,
-    OP_SCH,
-    OP_SWAP,
-    OP_STICK,
-}op_code;
+
 void saludar(char* quien);
 int iniciar_servidor(char* puerto);
 int crear_conexion(char* ip, char* puerto);

@@ -96,7 +96,6 @@ int crear_servidor(char* puerto) {
 int esperar_conexion_de_cliente(int socket_servidor) {
     int socket_cliente = accept(socket_servidor, NULL, NULL);
     log_info(logger, "Se conecto un cliente");
-    
     return socket_cliente;
 }
 
