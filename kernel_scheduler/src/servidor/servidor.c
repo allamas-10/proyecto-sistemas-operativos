@@ -55,10 +55,12 @@ void atender_cliente(void* args){
     switch (cod_op)
     {
     case OP_CPU:
+    
         send(socket_cliente, &resultOk, sizeof(int32_t), 0);
         gestionar_cpu(socket_cliente, socket_memory, logger, config, cod_op);
         break;
     case OP_IO:
+
         send(socket_cliente, &resultOk, sizeof(int32_t), 0);
         gestionar_io(socket_cliente, socket_memory, logger, cod_op);
         break;
@@ -72,7 +74,7 @@ void atender_cliente(void* args){
 }
 
 void gestionar_cpu(int socket, int socket_memory, t_log* logger, t_config* config, op_code cod_op){
-    log_info(logger, "## CPU Conectada");
+    log_info(logger, "## CPU %d Conectada", socket);
 
     if(recv(socket, &cod_op, sizeof(cod_op), MSG_WAITALL) <= 0){
         log_warning(logger, "Un modulo se desconecto cerrando el socket %d\n", socket);
