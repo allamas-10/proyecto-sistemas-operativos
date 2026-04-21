@@ -25,6 +25,11 @@ int conectar_a_modulo(char* nombre_modulo)
 
 void enviar_handshake(int fd, char* cpu_id)
 {
+    op_code cod_op = OP_CPU;
+    send(fd, &cod_op, sizeof(cod_op), 0);
+    int32_t resultado;
+    recv(fd, &resultado, sizeof(int32_t), MSG_WAITALL);
+    printf("Se recibio %d\n", resultado);
     // Por ahora un handshake mínimo: 
     // enviar un mensaje que identifique a esta CPU
     // completar cuando definan el protocolo con el grupo

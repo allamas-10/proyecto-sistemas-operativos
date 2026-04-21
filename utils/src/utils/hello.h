@@ -17,6 +17,7 @@ typedef enum{
     OP_IO
 }op_code;
 
+
 void saludar(char* quien);
 int iniciar_servidor(char* puerto);
 int crear_conexion(char* ip, char* puerto);

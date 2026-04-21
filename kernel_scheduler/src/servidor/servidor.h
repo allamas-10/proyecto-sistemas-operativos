@@ -2,6 +2,7 @@
 #define SERVIDOR_H_
 
 #include <utils/hello.h>
+#include <utils/protocolos.h>
 #include <stdio.h>
 #include <commons/log.h>
 #include <commons/config.h>

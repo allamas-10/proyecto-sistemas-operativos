@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <commons/log.h>
 #include <commons/config.h>
+#include <unistd.h>
 #include "conexiones/conexiones.h" 
 
 
@@ -39,4 +40,6 @@ int main(int argc, char* argv[]) {
 
     int fd_memory    = conectar_a_modulo("MEMORY");
     enviar_handshake(fd_memory,cpu_id);
+
+    close(fd_scheduler);
 }
