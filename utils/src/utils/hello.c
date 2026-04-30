@@ -66,3 +66,52 @@ int crear_conexion(char *ip, char *puerto) {
 
   return fd_conexion;
 }
+
+void enviar_pcb(int fd, t_pcb* pcb){
+
+  t_paquete* paquete = malloc(sizeof(t_paquete));
+
+  t_buffer* buffer = buffer_create(sizeof(t_pcb));
+  pcb_serializar(pcb, buffer);
+  paquete->buffer = buffer;
+  paquete->cod_op = OP_PCB;
+  
+  void* a_enviar = malloc(buffer->size + sizeof(uint8_t) + sizeof(uint32_t));
+  int offset = 0;
+
+  memcpy(a_enviar + offset, &(paquete->cod_op), sizeof(uint8_t));
+  offset += sizeof(uint8_t);
+
+  memcpy(a_enviar + offset, &(paquete->buffer->size), sizeof(uint32_t));
+  offset += sizeof(uint32_t);
+
+  memcpy(a_enviar + offset, paquete->buffer->stream, paquete->buffer->size);
+
+  send(fd, a_enviar, buffer->size + sizeof(uint8_t) + sizeof(uint32_t), 0);
+
+  free(a_enviar);
+  buffer_destroy(paquete->buffer);
+  free(paquete);
+  return;
+}
+
+t_pcb* recibir_pcb(int fd){
+
+  uint32_t size;
+  if(recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0){
+    return NULL;
+  }
+  t_buffer* buffer = buffer_create(size);
+
+  if(recv(fd, buffer->stream, size, MSG_WAITALL)){
+    buffer_destroy(buffer);
+    return NULL;
+  }
+
+  t_pcb* pcb = pcb_deserializar(buffer);
+  buffer_destroy(buffer);
+
+  return pcb;
+}
+
+

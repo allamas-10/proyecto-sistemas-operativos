@@ -1,6 +1,7 @@
 #ifndef UTILS_HELLO_H_
 #define UTILS_HELLO_H_
 
+#include <utils/protocolos.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/socket.h>
@@ -14,6 +15,11 @@ typedef enum{
     OP_SCH,
     OP_STICK,
     OP_SWAP,
+    OP_PCB,
+    OP_INTERRUPT,
+    OP_PROCESO_INTERRUPTED,
+    OP_PROCESO_EXIT,
+    OP_PROCESO_IO,  
     OP_IO
 }op_code;
 
@@ -21,5 +27,7 @@ typedef enum{
 void saludar(char* quien);
 int iniciar_servidor(char* puerto);
 int crear_conexion(char* ip, char* puerto);
+void enviar_pcb(int fd, t_pcb* pcb);
+t_pcb* recibir_pcb(int fd);
 
 #endif
