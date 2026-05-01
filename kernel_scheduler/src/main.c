@@ -1,4 +1,3 @@
-#include <utils/hello.h>
 #include <control_sc/control_sc.h>
 #include <servidor/servidor.h>
 
@@ -76,6 +75,20 @@ int main(int argc, char* argv[]) {
 
     log_info(log_sc, "Kernel Scheduler escuchando en el puerto %s", port_escucha);
 
+    iniciar_planificador();
+    log_info(log_sc, "PLanificador inicializado correctamente");
+
+    pthread_t thread_largo_plazo;
+    pthread_create(&thread_largo_plazo, NULL, hilo_largo_plazo, log_sc);
+    pthread_detach(thread_largo_plazo);
+
+    corto_plazo_args* args = malloc(sizeof(corto_plazo_args));
+    args->config_sc = config_sc;
+    args->log_sc = log_sc;
+    pthread_t thread_corto_plazo;
+    pthread_create(&thread_corto_plazo, NULL, hilo_corto_plazo, args);
+    pthread_detach(thread_corto_plazo);
+    free(args);
 
     //Funcion para atender los modulos
     sc_servidor_espera(fd_escucha, fd_kernelmemory, log_sc, config_sc);

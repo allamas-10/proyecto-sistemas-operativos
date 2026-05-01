@@ -24,6 +24,12 @@ typedef enum{
     SUSP_BLOCK
 } t_estado;
 
+typedef enum{
+    IO_SLEEP,
+    IO_STDIN,
+    IO_STDOUT
+} io_tipo;
+
 typedef struct{
     uint32_t pid;
     t_estado estado;
@@ -52,7 +58,7 @@ uint32_t buffer_read_uint32(t_buffer* buffer);
 void buffer_add_uint8(t_buffer* buffer, uint8_t data);
 uint8_t buffer_read_uint8(t_buffer* buffer);
 void buffer_add_string(t_buffer* buffer, uint32_t lenght, char* string);
-char* buffer_read_string(t_buffer* buffer, uint32_t lenght);
+char* buffer_read_string(t_buffer* buffer);
 
 void registros_serializar(t_registros regs, t_buffer* buffer);
 t_registros registros_deserializar(t_buffer* buffer);

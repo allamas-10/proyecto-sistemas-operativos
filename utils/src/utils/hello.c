@@ -67,14 +67,14 @@ int crear_conexion(char *ip, char *puerto) {
   return fd_conexion;
 }
 
-void enviar_pcb(int fd, t_pcb* pcb){
+void enviar_pcb(int fd, t_pcb* pcb, op_code cod_op){
 
   t_paquete* paquete = malloc(sizeof(t_paquete));
 
   t_buffer* buffer = buffer_create(sizeof(t_pcb));
   pcb_serializar(pcb, buffer);
   paquete->buffer = buffer;
-  paquete->cod_op = OP_PCB;
+  paquete->cod_op = cod_op;
   
   void* a_enviar = malloc(buffer->size + sizeof(uint8_t) + sizeof(uint32_t));
   int offset = 0;

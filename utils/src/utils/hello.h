@@ -19,15 +19,18 @@ typedef enum{
     OP_INTERRUPT,
     OP_PROCESO_INTERRUPTED,
     OP_PROCESO_EXIT,
-    OP_PROCESO_IO,  
-    OP_IO
+    OP_SLEEP,
+    OP_STDOUT,
+    OP_STDIN,  
+    OP_IO,
+    OP_FIN
 }op_code;
 
 
 void saludar(char* quien);
 int iniciar_servidor(char* puerto);
 int crear_conexion(char* ip, char* puerto);
-void enviar_pcb(int fd, t_pcb* pcb);
+void enviar_pcb(int fd, t_pcb* pcb, op_code cod_op);
 t_pcb* recibir_pcb(int fd);
 
 #endif

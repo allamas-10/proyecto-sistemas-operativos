@@ -1,8 +1,7 @@
 #ifndef SERVIDOR_H_
 #define SERVIDOR_H_
 
-#include <utils/hello.h>
-#include <utils/protocolos.h>
+#include <control_sc/control_sc.h>
 #include <stdio.h>
 #include <commons/log.h>
 #include <commons/config.h>
@@ -11,6 +10,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <signal.h>
+#include <semaphore.h>
 
 extern volatile sig_atomic_t seguir_corriendo;
 

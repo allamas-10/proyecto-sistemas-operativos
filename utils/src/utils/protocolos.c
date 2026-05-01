@@ -12,9 +12,11 @@ t_buffer *buffer_create(uint32_t size){
 }
 
 void buffer_destroy(t_buffer* buffer){
-
-  free(buffer->stream);
-  free(buffer);
+  
+  if(buffer != NULL){
+    free(buffer->stream);
+    free(buffer);
+  }
 
   return;
 }
@@ -72,9 +74,9 @@ void buffer_add_string(t_buffer* buffer, uint32_t lenght, char* string){
   return;
 }
 
-char* buffer_read_string(t_buffer* buffer, uint32_t lenght){
+char* buffer_read_string(t_buffer* buffer){
 
-  lenght = buffer_read_uint32(buffer);
+  uint32_t lenght = buffer_read_uint32(buffer);
   char* string = malloc(lenght);
   buffer_read(buffer, string, lenght);
 
