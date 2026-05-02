@@ -1,6 +1,8 @@
 #include "servidor.h"
 
-#include <commons/collections/list.h>
+#include "atencion_cliente.h"
+
+#include <commons/config.h>
 #include <utils/hello.h>
 #include <utils/hilos.h>
 
@@ -16,28 +18,18 @@
 #include <time.h>
 #include <unistd.h>
 
-#define SERVIDOR_BUF_CAP 65536
 #define POLL_ESCUCHA_MS 200
-
-typedef enum {
-    OP_MENSAJE = 0,
-    OP_PAQUETE = 1
-} op_codigo_t;
-
-typedef struct {
-    int fd;
-    unsigned char buf[SERVIDOR_BUF_CAP];
-    size_t len;
-} cliente_t;
 
 typedef struct {
     int fd;
     t_log *logger;
+    t_config *cfg;
 } cliente_hilo_args_t;
 
 struct km_servidor_multihilo {
     int fd_escucha;
     t_log *logger;
+    t_config *cfg;
     pthread_t hilo_aceptador;
     bool aceptador_creado;
 };
@@ -76,145 +68,15 @@ static int abrir_conexion_escucha(const char *puerto_str) {
     return fd;
 }
 
-static void cerrar_conexion(cliente_t *cli, int slot, t_log *logger) {
-    if (cli->fd >= 0) {
-        if (slot >= 0) {
-            log_info(logger, "Cliente desconectado (FD %d, slot %d)", cli->fd, slot);
-        } else {
-            log_info(logger, "Cliente desconectado (FD %d)", cli->fd);
-        }
-        close(cli->fd);
-        cli->fd = -1;
-    }
-    cli->len = 0;
-}
-
-static void deserializar_paquete_cuerpo(t_log *logger, const void *payload, int size) {
-    int desplazamiento = 0;
-    t_list *valores = list_create();
-    int ok = 1;
-
-    while (desplazamiento < size && ok) {
-        if (desplazamiento + (int)sizeof(int) > size) {
-            log_warning(logger, "Paquete corrupto (cabecera de string cortada)");
-            ok = 0;
-            break;
-        }
-        int tamanio;
-        memcpy(&tamanio, (const char *)payload + desplazamiento, sizeof(int));
-        desplazamiento += (int)sizeof(int);
-        if (tamanio < 0 || desplazamiento + tamanio > size) {
-            log_warning(logger, "Paquete corrupto (tamaño inválido)");
-            ok = 0;
-            break;
-        }
-        char *valor = malloc((size_t)tamanio + 1);
-        if (valor == NULL) {
-            log_error(logger, "malloc");
-            ok = 0;
-            break;
-        }
-        memcpy(valor, (const char *)payload + desplazamiento, (size_t)tamanio);
-        valor[tamanio] = '\0';
-        desplazamiento += tamanio;
-        list_add(valores, valor);
-    }
-
-    if (ok) {
-        log_info(logger, "Paquete recibido (%d strings):", list_size(valores));
-        for (int i = 0; i < list_size(valores); i++) {
-            char *s = (char *)list_get(valores, i);
-            log_info(logger, "  [%d] %s", i, s);
-        }
-    }
-
-    list_destroy_and_destroy_elements(valores, free);
-}
-
-static void deserializar_mensaje(cliente_t *cli, int slot, t_log *logger) {
-    for (;;) {
-        if (cli->len < sizeof(int)) {
-            return;
-        }
-
-        op_codigo_t op;
-        memcpy(&op, cli->buf, sizeof(int));
-
-        if (op == OP_MENSAJE) {
-            if (cli->len < 2 * sizeof(int)) {
-                return;
-            }
-            int size;
-            memcpy(&size, cli->buf + sizeof(int), sizeof(int));
-            if (size < 0 || (size_t)size > SERVIDOR_BUF_CAP - 2 * sizeof(int)) {
-                log_warning(logger, "Mensaje con tamaño inválido");
-                cerrar_conexion(cli, slot, logger);
-                return;
-            }
-            size_t need = 2 * sizeof(int) + (size_t)size;
-            if (cli->len < need) {
-                return;
-            }
-            log_info(logger, "Mensaje (FD %d, %d bytes): %.*s", cli->fd, size, size,
-                     (const char *)cli->buf + 2 * sizeof(int));
-            memmove(cli->buf, cli->buf + need, cli->len - need);
-            cli->len -= need;
-            continue;
-        }
-
-        if (op == OP_PAQUETE) {
-            if (cli->len < 2 * sizeof(int)) {
-                return;
-            }
-            int size;
-            memcpy(&size, cli->buf + sizeof(int), sizeof(int));
-            if (size < 0 || (size_t)size > SERVIDOR_BUF_CAP - 2 * sizeof(int)) {
-                log_warning(logger, "Paquete con tamaño inválido");
-                cerrar_conexion(cli, slot, logger);
-                return;
-            }
-            size_t need = 2 * sizeof(int) + (size_t)size;
-            if (cli->len < need) {
-                return;
-            }
-            deserializar_paquete_cuerpo(logger, cli->buf + 2 * sizeof(int), size);
-            memmove(cli->buf, cli->buf + need, cli->len - need);
-            cli->len -= need;
-            continue;
-        }
-
-        log_warning(logger, "Operación desconocida %d; cierro conexión", (int)op);
-        cerrar_conexion(cli, slot, logger);
-        return;
-    }
-}
-
 static void *hilo_atencion_cliente(void *arg) {
     cliente_hilo_args_t *wa = arg;
     int fd = wa->fd;
     t_log *logger = wa->logger;
+    t_config *cfg = wa->cfg;
     free(wa);
 
     socket_bloqueante(fd);
-
-    cliente_t cli = {.fd = fd, .len = 0};
-
-    for (;;) {
-        ssize_t r = recv(fd, cli.buf + cli.len, SERVIDOR_BUF_CAP - cli.len, 0);
-        if (r < 0) {
-            break;
-        }
-        if (r == 0) {
-            break;
-        }
-        cli.len += (size_t)r;
-        deserializar_mensaje(&cli, -1, logger);
-        if (cli.fd < 0) {
-            return NULL;
-        }
-    }
-
-    cerrar_conexion(&cli, -1, logger);
+    km_procesar_conexion_cliente(fd, logger, cfg);
     return NULL;
 }
 
@@ -264,6 +126,7 @@ static void *hilo_aceptador(void *arg) {
             }
             wa->fd = cfd;
             wa->logger = srv->logger;
+            wa->cfg = srv->cfg;
 
             pthread_t thr;
             if (!crear_hilo_detach(&thr, hilo_atencion_cliente, wa, "atencion_cliente", srv->logger,
@@ -315,6 +178,7 @@ bool km_servidor_multihilo_inicializar(t_log *logger, t_config *cfg, km_servidor
 
     srv->fd_escucha = fd_escucha;
     srv->logger = logger;
+    srv->cfg = cfg;
     srv->aceptador_creado = false;
 
     log_info(logger, "Inicializando servidor multihilo en puerto %d", puerto);

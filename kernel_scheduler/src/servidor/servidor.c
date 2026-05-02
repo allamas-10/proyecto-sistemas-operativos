@@ -38,7 +38,6 @@ void atender_cliente(void* args){
     int socket_memory = temp_args->fd_kernelmemory;
     t_log* logger = temp_args->log_sc;
     t_config* config = temp_args->config_sc;
-    free(args);
     free(temp_args);
 
     op_code cod_op;
