@@ -1,11 +1,16 @@
 #include "memory_stick.h"
 
-t_log* logger;
-t_config* config;
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+t_log *logger;
+t_config *config;
 
 /*---------------- INICIALIZACION ----------------*/
 
-void iniciar_config(char* config_path) {
+void iniciar_config(char *config_path) {
     config = config_create(config_path);
 
     if (config == NULL) {
@@ -14,8 +19,8 @@ void iniciar_config(char* config_path) {
     }
 }
 
-void iniciar_logger() {
-    char* log_level_str = config_get_string_value(config, "LOG_LEVEL");
+void iniciar_logger(void) {
+    char *log_level_str = config_get_string_value(config, "LOG_LEVEL");
     t_log_level level = log_level_from_string(log_level_str);
 
     logger = log_create("memory_stick.log", "MEMORY_STICK", true, level);
@@ -28,11 +33,16 @@ void iniciar_logger() {
 
 /*---------------- SERVIDOR MEMORY STICK ----------------*/
 
-void iniciar_servidor_memory_stick() {
+void iniciar_servidor_memory_stick(void) {
 
-    char* puerto = config_get_string_value(config, "LISTEN_PORT");
+    char *puerto = config_get_string_value(config, "LISTEN_PORT");
 
-    int servidor = crear_servidor(puerto);
+    int servidor = iniciar_servidor(puerto);
+    if (servidor < 0) {
+        log_error(logger, "No se pudo abrir el puerto %s", puerto);
+        terminar_programa();
+        exit(EXIT_FAILURE);
+    }
 
     log_info(logger, "Memory Stick escuchando en puerto:%s", puerto);
 
@@ -40,58 +50,45 @@ void iniciar_servidor_memory_stick() {
         int cliente = esperar_conexion_de_cliente(servidor);
 
         log_info(logger, "Se conecto un cliente a Memory Stick");
-
+        (void)cliente;
     }
 }
 
-
 /*---------------- CONEXION A KERNEL MEMORY ----------------*/
 
-void conectar_a_kernel_memory() {
+void conectar_a_kernel_memory(uint32_t memoria_bytes) {
 
-    char* ip = config_get_string_value(config, "KERNEL_MEMORY_IP");
-    char* puerto = config_get_string_value(config, "KERNEL_MEMORY_PORT");
+    char *ip = config_get_string_value(config, "KERNEL_MEMORY_IP");
+    char *puerto = config_get_string_value(config, "KERNEL_MEMORY_PORT");
 
-    int conexion_kernel_memory = crear_conexion_con_servidor(ip, puerto);
+    int conexion_kernel_memory = crear_conexion(ip, puerto);
 
-    if (conexion_kernel_memory == -1) {
+    if (conexion_kernel_memory < 0) {
         log_error(logger, "No se pudo conectar a Kernel Memory en %s:%s", ip, puerto);
         terminar_programa();
         exit(EXIT_FAILURE);
     }
-    printf("socket kernel memory: %d\n",conexion_kernel_memory);
 
-    log_info(logger, "Conectado a Kernel Memory en %s:%s", ip, puerto);
+    if (enviar_handshake(conexion_kernel_memory, OP_STICK) < 0) {
+        log_error(logger, "Handshake OP_STICK falló con Kernel Memory");
+        close(conexion_kernel_memory);
+        terminar_programa();
+        exit(EXIT_FAILURE);
+    }
 
+    if (enviar_uint32(conexion_kernel_memory, memoria_bytes) != 0) {
+        log_error(logger, "No se pudo enviar cantidad de memoria a Kernel Memory");
+        close(conexion_kernel_memory);
+        terminar_programa();
+        exit(EXIT_FAILURE);
+    }
+
+    log_info(logger, "Conectado a Kernel Memory en %s:%s (handshake STICK, memoria=%u bytes)", ip, puerto,
+             memoria_bytes);
+    (void)conexion_kernel_memory;
 }
 
 /*---------------- AUX SERVIDOR ----------------*/
-
-int crear_servidor(char* puerto) {
-    struct addrinfo hints, *server_info;
-
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_PASSIVE;
-
-    getaddrinfo(NULL, puerto, &hints, &server_info);
-
-    int socket_servidor = socket(server_info->ai_family,
-                                 server_info->ai_socktype,
-                                 server_info->ai_protocol);
-
-    int opt = 1;
-    setsockopt(socket_servidor, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-    setsockopt(socket_servidor, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt));
-
-    bind(socket_servidor, server_info->ai_addr, server_info->ai_addrlen);
-    listen(socket_servidor, SOMAXCONN);
-
-    freeaddrinfo(server_info);
-
-    return socket_servidor;
-}
 
 int esperar_conexion_de_cliente(int socket_servidor) {
     int socket_cliente = accept(socket_servidor, NULL, NULL);
@@ -99,32 +96,9 @@ int esperar_conexion_de_cliente(int socket_servidor) {
     return socket_cliente;
 }
 
-/*---------------- AUX CLIENTE ----------------*/
-
-int crear_conexion_con_servidor(char* ip, char* puerto) {
-    struct addrinfo hints, *server_info;
-
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-
-    getaddrinfo(ip, puerto, &hints, &server_info);
-
-    int socket_cliente = socket(server_info->ai_family,
-                                server_info->ai_socktype,
-                                server_info->ai_protocol);
-
-    connect(socket_cliente, server_info->ai_addr, server_info->ai_addrlen);
-
-    freeaddrinfo(server_info);
-
-    return socket_cliente;
-}
-
-
 /*---------------- FINALIZACION ----------------*/
 
-void terminar_programa() {
+void terminar_programa(void) {
     log_destroy(logger);
     config_destroy(config);
 }

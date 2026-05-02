@@ -1,5 +1,6 @@
 #include <control_sc/control_sc.h>
 #include <servidor/servidor.h>
+#include <utils/hello.h>
 
 int main(int argc, char* argv[]) {
     saludar("kernel_scheduler");
@@ -53,7 +54,13 @@ int main(int argc, char* argv[]) {
         return EXIT_SUCCESS; 
     }
 
-    log_info(log_sc, "## Conectado a Kernel Memory\n");
+    if (enviar_handshake(fd_kernelmemory, OP_SCH) < 0) {
+        log_error(log_sc, "Handshake OP_SCH con Kernel Memory falló");
+        finalizar_sc(&config_sc, &log_sc, -1, fd_kernelmemory);
+        return EXIT_FAILURE;
+    }
+
+    log_info(log_sc, "## Conectado a Kernel Memory (handshake SCH OK)\n");
     
     
     char* port_escucha = config_get_string_value(config_sc, "PORT");
@@ -82,13 +89,13 @@ int main(int argc, char* argv[]) {
     pthread_create(&thread_largo_plazo, NULL, hilo_largo_plazo, log_sc);
     pthread_detach(thread_largo_plazo);
 
-    corto_plazo_args* args = malloc(sizeof(corto_plazo_args));
-    args->config_sc = config_sc;
-    args->log_sc = log_sc;
+    /* No liberar: el hilo detach usa estos campos durante todo el ciclo de vida del proceso. */
+    static corto_plazo_args args_corto_plazo;
+    args_corto_plazo.config_sc = config_sc;
+    args_corto_plazo.log_sc = log_sc;
     pthread_t thread_corto_plazo;
-    pthread_create(&thread_corto_plazo, NULL, hilo_corto_plazo, args);
+    pthread_create(&thread_corto_plazo, NULL, hilo_corto_plazo, &args_corto_plazo);
     pthread_detach(thread_corto_plazo);
-    free(args);
 
     //Funcion para atender los modulos
     sc_servidor_espera(fd_escucha, fd_kernelmemory, log_sc, config_sc);

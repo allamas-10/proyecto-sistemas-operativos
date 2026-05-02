@@ -1,5 +1,14 @@
 #include "utils/protocolos.h"
 
+#include <string.h>
+
+void registros_inicializar_cero(t_registros *regs) {
+    if (regs == NULL) {
+        return;
+    }
+    memset(regs, 0, sizeof(*regs));
+}
+
 t_buffer *buffer_create(uint32_t size){
 
   t_buffer* buffer = malloc(sizeof(t_buffer));
