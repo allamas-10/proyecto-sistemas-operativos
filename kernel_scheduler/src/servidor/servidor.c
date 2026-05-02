@@ -142,14 +142,41 @@ void gestionar_cpu(int socket, int socket_memory, t_log* logger, t_config* confi
 
             break;
         }
-        
+        case OP_MUTEX_CREATE:
+        case OP_MUTEX_LOCK:
+        case OP_MUTEX_UNLOCK:
+        {
+            uint32_t size;
+            recv(socket, &size, sizeof(uint32_t), MSG_WAITALL);
+            t_buffer* buffer = buffer_create(size);
+            recv(socket, buffer->stream, size, MSG_WAITALL);
+
+            t_pcb* pcb_actualizado = pcb_deserializar(buffer);
+
+            char* nombre_recurso = buffer_read_string(buffer);
+
+            t_pcb* pcb_viejo = obtener_pcb_ejecucion(socket);
+            borrar_ejecucion(socket, pcb_viejo->pid);
+            free(pcb_viejo);
+
+            manejar_protocolo_mutex(pcb_actualizado, cod_op, nombre_recurso, logger);
+            free(nombre_recurso);
+            buffer_destroy(buffer);
+
+            pthread_mutex_lock(&mutex_lista_cpus);
+            list_add(lista_cpus, (void*)(intptr_t) socket);
+            pthread_mutex_unlock(&mutex_lista_cpus);
+            sem_post(&sem_cpus_libres);
+
+            break;
+        }
         default:
             log_warning(logger, "Proceso desconocido");
             break;
         }
 
-        return;
     }
+    return;
 
 
 }

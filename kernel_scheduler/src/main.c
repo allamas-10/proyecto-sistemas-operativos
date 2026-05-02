@@ -90,6 +90,10 @@ int main(int argc, char* argv[]) {
     pthread_detach(thread_corto_plazo);
     free(args);
 
+    pthread_t thread_finalizador;
+    pthread_create(&thread_finalizador, NULL, hilo_finalizador, &fd_kernelmemory);
+    pthread_detach(thread_finalizador);
+
     //Funcion para atender los modulos
     sc_servidor_espera(fd_escucha, fd_kernelmemory, log_sc, config_sc);
 

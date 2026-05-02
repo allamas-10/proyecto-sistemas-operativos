@@ -19,11 +19,15 @@ typedef enum{
     OP_INTERRUPT,
     OP_PROCESO_INTERRUPTED,
     OP_PROCESO_EXIT,
+    OP_MUTEX_CREATE,
+    OP_MUTEX_LOCK,
+    OP_MUTEX_UNLOCK,
     OP_SLEEP,
     OP_STDOUT,
     OP_STDIN,  
     OP_IO,
-    OP_FIN
+    OP_FIN,
+    OP_FINALIZACION_PROCESO
 }op_code;
 
 

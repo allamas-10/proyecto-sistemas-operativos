@@ -17,6 +17,7 @@ extern t_list* cola_EXIT;
 extern t_list* lista_cpus;
 extern t_list* lista_ejecuciones;
 extern t_list* lista_interfaces_conectadas;
+extern t_list* lista_global_mutex;
 
 extern pthread_mutex_t mutex_NEW;
 extern pthread_mutex_t mutex_READY;
@@ -24,10 +25,12 @@ extern pthread_mutex_t mutex_EXIT;
 extern pthread_mutex_t mutex_lista_cpus;
 extern pthread_mutex_t mutex_ejecuciones;
 extern pthread_mutex_t mutex_lista_interfaces;
+extern pthread_mutex_t mutex_lista_global_mutex;
 
 extern sem_t sem_procesos_new;
 extern sem_t sem_procesos_ready;
 extern sem_t sem_cpus_libres;
+extern sem_t sem_procesos_exit;
 
 extern t_pcb* pcb_en_exe;
 extern pthread_mutex_t mutex_EXEC;
@@ -47,6 +50,14 @@ typedef struct{
 } t_ejecucion;
 
 typedef struct{
+    char* nombre;
+    int tomado;
+    t_pcb* duenio;
+    t_list* bloqueados;
+    pthread_mutex_t mutex_instancia;
+} t_kernel_mutex;
+
+typedef struct{
     int socket;
     io_tipo tipo;
     t_list* procesos_bloqueados;
@@ -59,6 +70,7 @@ void iniciar_planificador();
 
 void* hilo_largo_plazo(void* args);
 void* hilo_corto_plazo(void* args);
+void* hilo_finalizador(void* args);
 
 t_pcb* planificar_segun_algoritmo(char* algoritmo);
 int obtener_cpu_libre();
@@ -71,6 +83,13 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
 void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger);
 t_interfaz_io* buscar_interfaz_por_tipo(io_tipo tipo_buscado);
 void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, uint32_t pid, uint32_t tiempo, uint32_t tam);
+
+void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log* logger);
+char* estado_a_string(t_estado estado);
+t_kernel_mutex* buscar_mutex_por_nombre(char* nombre_buscado);
+
+void meter_en_ready(t_pcb* pcb, t_log* logger);
+void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger);
 
 
 #endif
