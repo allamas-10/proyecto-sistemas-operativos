@@ -6,6 +6,7 @@
 #include <utils/hello.h>
 #include <commons/config.h>
 #include <commons/log.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <semaphore.h>
@@ -71,6 +72,5 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
 void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger);
 t_interfaz_io* buscar_interfaz_por_tipo(io_tipo tipo_buscado);
 void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, uint32_t pid, uint32_t tiempo, uint32_t tam);
-
 
 #endif

@@ -31,7 +31,8 @@ typedef enum{
     OP_FINALIZACION_PROCESO,
     /** Kernel Scheduler → Kernel Memory: crear contexto de ejecución (PID + ruta relativa al base). */
     OP_CREAR_CONTEXTO_PROCESO,
-    OP_STICK_MEM_ADDED
+    /** Kernel Memory → Kernel Scheduler: variación de memoria por memory stick (`int32_t` en wire). */
+    OP_NOTIF_MEMORIA
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */
@@ -57,6 +58,9 @@ int recibir_ack(int fd, int32_t *out);
 
 int enviar_uint32(int fd, uint32_t v);
 int recibir_uint32(int fd, uint32_t *out);
+
+int enviar_int32(int fd, int32_t v);
+int recibir_int32(int fd, int32_t *out);
 
 /**
  * Envía `OP_CREAR_CONTEXTO_PROCESO` + `pid` + ruta relativa (uint32 longitud + bytes UTF-8, sin NUL final en wire).

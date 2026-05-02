@@ -76,6 +76,15 @@ int recibir_uint32(int fd, uint32_t *out) {
   return recibir_todo(fd, out, sizeof(*out));
 }
 
+int enviar_int32(int fd, int32_t v) { return enviar_todo(fd, &v, sizeof(v)); }
+
+int recibir_int32(int fd, int32_t *out) {
+  if (out == NULL) {
+    return -1;
+  }
+  return recibir_todo(fd, out, sizeof(*out));
+}
+
 int enviar_crear_contexto_proceso(int fd, uint32_t pid, const char *ruta_relativa_instrucciones) {
   if (ruta_relativa_instrucciones == NULL) {
     return -1;

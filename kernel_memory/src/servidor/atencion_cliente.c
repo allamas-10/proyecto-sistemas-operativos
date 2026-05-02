@@ -1,5 +1,6 @@
 #include "atencion_cliente.h"
 
+#include "atencion_cpu/atencion_cpu.h"
 #include "contexto_proceso/contexto_proceso.h"
 
 #include <utils/hello.h>
@@ -10,55 +11,81 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
-static uint64_t g_mock_memoria_total_bytes = 0;
-static pthread_mutex_t g_mock_mem_mtx = PTHREAD_MUTEX_INITIALIZER;
+static int g_fd_sch = -1;
+static pthread_mutex_t g_mtx_sch = PTHREAD_MUTEX_INITIALIZER;
+/** Serializa envíos hacia el scheduler (mismo FD que puede recibir en otro hilo). */
+static pthread_mutex_t g_mtx_envio_sch = PTHREAD_MUTEX_INITIALIZER;
 
-/** Mock: el scheduler no recibe tráfico real; solo se registra en log. */
-static void mock_scheduler_conectado(int fd, t_log *logger) {
-    log_info(logger, "## (mock) Kernel Memory: Kernel Scheduler conectado (FD %d) — sin envío real al planificador",
-             fd);
+static void registrar_scheduler_fd(int fd, t_log *logger) {
+    pthread_mutex_lock(&g_mtx_sch);
+    if (g_fd_sch >= 0 && g_fd_sch != fd) {
+        log_warning(logger, "Nueva sesión de scheduler (FD %d); cerrando la anterior (FD %d)", fd, g_fd_sch);
+        close(g_fd_sch);
+    }
+    g_fd_sch = fd;
+    pthread_mutex_unlock(&g_mtx_sch);
+    log_info(logger, "## Kernel Memory: scheduler registrado para notificaciones (FD %d)", fd);
+}
+
+static void desregistrar_scheduler_fd(int fd, t_log *logger) {
+    pthread_mutex_lock(&g_mtx_sch);
+    if (g_fd_sch == fd) {
+        g_fd_sch = -1;
+    }
+    pthread_mutex_unlock(&g_mtx_sch);
+    log_info(logger, "## Kernel Memory: scheduler desregistrado de notificaciones (FD %d)", fd);
 }
 
 /**
- * Mock: en lugar de enviar `OP_STICK_MEM_ADDED` por socket al scheduler,
- * acumula bytes y lo deja trazado en log (reemplazo temporal del canal KM→SCH).
+ * Envía `OP_NOTIF_MEMORIA` + delta con `enviar_cod_op` / `enviar_int32` de utils (internamente `send`).
+ * El scheduler aún no consume estos mensajes.
  */
-static void mock_notificar_memoria_al_scheduler(uint32_t bytes, t_log *logger) {
-    pthread_mutex_lock(&g_mock_mem_mtx);
-    g_mock_memoria_total_bytes += (uint64_t)bytes;
-    uint64_t total = g_mock_memoria_total_bytes;
-    pthread_mutex_unlock(&g_mock_mem_mtx);
+static void notificar_memoria_scheduler(int32_t delta_bytes, t_log *logger) {
+    pthread_mutex_lock(&g_mtx_sch);
+    int sch = g_fd_sch;
+    pthread_mutex_unlock(&g_mtx_sch);
 
-    log_info(logger,
-             "## (mock) Kernel Memory: se notificaría al scheduler memoria extra de %" PRIu32
-             " bytes (total acumulado mock: %" PRIu64 ")",
-             bytes, total);
-}
-
-/** Mock: al desconectar el stick, resta su aporte del total (nunca baja de 0). */
-static void mock_memory_stick_desconectado(int fd, uint32_t bytes, t_log *logger) {
-    pthread_mutex_lock(&g_mock_mem_mtx);
-    uint64_t antes = g_mock_memoria_total_bytes;
-    if (antes >= (uint64_t)bytes) {
-        g_mock_memoria_total_bytes = antes - (uint64_t)bytes;
-    } else {
-        log_warning(logger, "(mock) Total mock (%" PRIu64 ") menor que bytes a restar (%" PRIu32 "); se deja en 0",
-                    antes, bytes);
-        g_mock_memoria_total_bytes = 0;
+    if (sch < 0) {
+        log_warning(logger, "Sin scheduler conectado; se descarta OP_NOTIF_MEMORIA (%" PRId32 ")", delta_bytes);
+        return;
     }
-    uint64_t total = g_mock_memoria_total_bytes;
-    pthread_mutex_unlock(&g_mock_mem_mtx);
 
-    log_info(logger,
-             "## Memory Stick desconectado (FD %d): se liberan %" PRIu32
-             " bytes del total mock (total ahora: %" PRIu64 ")",
-             fd, bytes, total);
+    pthread_mutex_lock(&g_mtx_envio_sch);
+    if (enviar_cod_op(sch, OP_NOTIF_MEMORIA) != 0) {
+        log_error(logger, "No se pudo enviar OP_NOTIF_MEMORIA al scheduler");
+        pthread_mutex_unlock(&g_mtx_envio_sch);
+        return;
+    }
+    if (enviar_int32(sch, delta_bytes) != 0) {
+        log_error(logger, "No se pudo enviar delta de memoria al scheduler");
+        pthread_mutex_unlock(&g_mtx_envio_sch);
+        return;
+    }
+    pthread_mutex_unlock(&g_mtx_envio_sch);
+
+    log_info(logger, "## OP_NOTIF_MEMORIA enviada al scheduler: %" PRId32 " bytes", delta_bytes);
 }
 
-/** `enviar_pcb` serializa `cod_op` como 1 byte + uint32 size + stream. */
-static void atender_cpu_mock(int fd, t_log *logger) {
+static int32_t positivo_mem_stick(uint32_t mem_bytes, t_log *logger) {
+    if (mem_bytes > (uint32_t)INT32_MAX) {
+        log_warning(logger, "Memoria del stick > INT32_MAX; se notifica %" PRId32, INT32_MAX);
+        return INT32_MAX;
+    }
+    return (int32_t)mem_bytes;
+}
+
+static int32_t negativo_mem_stick(uint32_t mem_bytes, t_log *logger) {
+    if (mem_bytes > (uint32_t)INT32_MAX) {
+        log_warning(logger, "Memoria a liberar > INT32_MAX; se notifica %" PRId32, INT32_MIN);
+        return INT32_MIN;
+    }
+    return -(int32_t)mem_bytes;
+}
+
+static void atender_cpu(int fd, t_log *logger) {
     for (;;) {
         uint8_t cod8 = 0;
         ssize_t n = recv(fd, &cod8, sizeof(cod8), MSG_WAITALL);
@@ -83,9 +110,7 @@ static void atender_cpu_mock(int fd, t_log *logger) {
             t_pcb *pcb = pcb_deserializar(buf);
             buffer_destroy(buf);
             if (pcb != NULL) {
-                log_info(logger, "## (mock) PCB recibido desde CPU: pid=%u estado=%d prioridad=%u", pcb->pid,
-                         (int)pcb->estado, pcb->prioridad);
-                free(pcb);
+                km_atencion_cpu_procesar_pcb(pcb, logger);
             }
             continue;
         }
@@ -114,12 +139,8 @@ static void bucle_hasta_cierre(int fd, t_log *logger, const char *rol) {
     close(fd);
 }
 
-/**
- * Tras handshake OP_SCH: recibe mensajes del planificador.
- * Hoy: `OP_CREAR_CONTEXTO_PROCESO` (PID + ruta relativa al base configurado).
- */
 static void atender_kernel_scheduler(int fd, t_log *logger, t_config *cfg) {
-    mock_scheduler_conectado(fd, logger);
+    registrar_scheduler_fd(fd, logger);
 
     for (;;) {
         op_code op;
@@ -149,14 +170,16 @@ static void atender_kernel_scheduler(int fd, t_log *logger, t_config *cfg) {
         break;
     }
 
+    desregistrar_scheduler_fd(fd, logger);
     log_info(logger, "Kernel Scheduler desconectado (FD %d)", fd);
     close(fd);
 }
 
-/** Sesión Memory Stick: al cerrar el socket resta la memoria aportada del mock. */
 static void atender_memory_stick_hasta_desconexion(int fd, t_log *logger, uint32_t mem_bytes) {
     drenar_socket_hasta_cierre(fd);
-    mock_memory_stick_desconectado(fd, mem_bytes, logger);
+    notificar_memoria_scheduler(negativo_mem_stick(mem_bytes, logger), logger);
+    log_info(logger, "## Memory Stick desconectado (FD %d); notificada liberación de %" PRIu32 " bytes", fd,
+             mem_bytes);
     close(fd);
 }
 
@@ -177,7 +200,7 @@ void km_procesar_conexion_cliente(int fd, t_log *logger, t_config *cfg) {
     switch (op) {
         case OP_CPU:
             log_info(logger, "## CPU conectada (FD %d)", fd);
-            atender_cpu_mock(fd, logger);
+            atender_cpu(fd, logger);
             break;
 
         case OP_SCH:
@@ -198,7 +221,7 @@ void km_procesar_conexion_cliente(int fd, t_log *logger, t_config *cfg) {
                 return;
             }
             log_info(logger, "## Memory Stick conectado (FD %d), aporta %u bytes", fd, mem_bytes);
-            mock_notificar_memoria_al_scheduler(mem_bytes, logger);
+            notificar_memoria_scheduler(positivo_mem_stick(mem_bytes, logger), logger);
             atender_memory_stick_hasta_desconexion(fd, logger, mem_bytes);
             break;
         }
