@@ -32,13 +32,8 @@ int main(int argc, char *argv[])
 
     while (1)
     {
-        io_tipo instruccion;
-         int bytes = recv(socket_ks, &instruccion, sizeof(instruccion), MSG_WAITALL);
-         if(bytes <= 0){
-            log_error(logger,"Kernel Scheduler desconectado.");
-            break;
-         }
-        switch (instruccion)
+        
+        switch (tipo)
         {
         case IO_SLEEP:
         ejecutar_sleep(socket_ks, logger);

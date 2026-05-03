@@ -23,6 +23,14 @@ typedef enum{
     SUSP_BLOCK
 } t_estado;
 
+
+typedef enum {
+    IO_SLEEP,
+    IO_STDIN,
+    IO_STDOUT
+} io_tipo;      // Defino tipos para conexion con KS
+
+
 typedef struct{
     uint32_t pid;
     t_estado estado;

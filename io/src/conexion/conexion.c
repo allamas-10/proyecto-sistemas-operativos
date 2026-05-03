@@ -27,6 +27,7 @@
         return -1;
     }
     log_info(logger, "Handshake completado ");
+    
     send(socket_ks, &tipo, sizeof(tipo), 0);
 
     return socket_ks;
