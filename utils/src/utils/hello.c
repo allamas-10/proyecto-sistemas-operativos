@@ -1,6 +1,141 @@
 #include <utils/hello.h>
 
+/** Tope de bytes de la ruta relativa en wire (evita malloc desmesurado). */
+#define KM_MAX_RUTA_INSTRUCCIONES_BYTES (64u * 1024u)
+
+static int enviar_todo(int fd, const void *buf, size_t n) {
+  const unsigned char *p = (const unsigned char *)buf;
+  size_t off = 0;
+  while (off < n) {
+    ssize_t w = send(fd, p + off, n - off, 0);
+    if (w <= 0) {
+      return -1;
+    }
+    off += (size_t)w;
+  }
+  return 0;
+}
+
+static int recibir_todo(int fd, void *buf, size_t n) {
+  unsigned char *p = (unsigned char *)buf;
+  size_t off = 0;
+  while (off < n) {
+    ssize_t r = recv(fd, p + off, n - off, MSG_WAITALL);
+    if (r <= 0) {
+      return -1;
+    }
+    off += (size_t)r;
+  }
+  return 0;
+}
+
 void saludar(char *quien) { printf("Hola desde %s!!\n", quien); }
+
+int enviar_cod_op(int fd, op_code op) {
+  return enviar_todo(fd, &op, sizeof(op));
+}
+
+int enviar_handshake(int fd, op_code op) {
+  if (enviar_todo(fd, &op, sizeof(op)) != 0) {
+    return -1;
+  }
+  int32_t ack = 0;
+  if (recibir_todo(fd, &ack, sizeof(ack)) != 0) {
+    return -1;
+  }
+  return (int)ack;
+}
+
+op_code recibir_handshake(int fd) {
+  op_code op;
+  if (recibir_todo(fd, &op, sizeof(op)) != 0) {
+    return OP_HANDSHAKE_INVALID;
+  }
+  return op;
+}
+
+int enviar_ack(int fd, int32_t valor) {
+  return enviar_todo(fd, &valor, sizeof(valor));
+}
+
+int recibir_ack(int fd, int32_t *out) {
+  if (out == NULL) {
+    return -1;
+  }
+  return recibir_todo(fd, out, sizeof(*out));
+}
+
+int enviar_uint32(int fd, uint32_t v) {
+  return enviar_todo(fd, &v, sizeof(v));
+}
+
+int recibir_uint32(int fd, uint32_t *out) {
+  if (out == NULL) {
+    return -1;
+  }
+  return recibir_todo(fd, out, sizeof(*out));
+}
+
+int enviar_int32(int fd, int32_t v) { return enviar_todo(fd, &v, sizeof(v)); }
+
+int recibir_int32(int fd, int32_t *out) {
+  if (out == NULL) {
+    return -1;
+  }
+  return recibir_todo(fd, out, sizeof(*out));
+}
+
+int enviar_crear_contexto_proceso(int fd, uint32_t pid, const char *ruta_relativa_instrucciones) {
+  if (ruta_relativa_instrucciones == NULL) {
+    return -1;
+  }
+  uint32_t len = (uint32_t)strlen(ruta_relativa_instrucciones);
+  if (len > KM_MAX_RUTA_INSTRUCCIONES_BYTES) {
+    return -1;
+  }
+  if (enviar_cod_op(fd, OP_CREAR_CONTEXTO_PROCESO) != 0) {
+    return -1;
+  }
+  if (enviar_uint32(fd, pid) != 0) {
+    return -1;
+  }
+  if (enviar_uint32(fd, len) != 0) {
+    return -1;
+  }
+  if (len > 0 && enviar_todo(fd, ruta_relativa_instrucciones, len) != 0) {
+    return -1;
+  }
+  return 0;
+}
+
+int recibir_crear_contexto_proceso_payload(int fd, uint32_t *pid, char **ruta_relativa_instrucciones) {
+  if (pid == NULL || ruta_relativa_instrucciones == NULL) {
+    return -1;
+  }
+  if (recibir_uint32(fd, pid) != 0) {
+    return -1;
+  }
+  uint32_t len = 0;
+  if (recibir_uint32(fd, &len) != 0) {
+    return -1;
+  }
+  if (len > KM_MAX_RUTA_INSTRUCCIONES_BYTES) {
+    return -1;
+  }
+  char *s = malloc((size_t)len + 1u);
+  if (s == NULL) {
+    return -1;
+  }
+  if (len > 0) {
+    if (recibir_todo(fd, s, len) != 0) {
+      free(s);
+      return -1;
+    }
+  }
+  s[len] = '\0';
+  *ruta_relativa_instrucciones = s;
+  return 0;
+}
 
 // Inicia el servidor solo pasando el puerto de escucha, devuelve -1 en caso de
 // no poder hacerlo
@@ -66,3 +201,52 @@ int crear_conexion(char *ip, char *puerto) {
 
   return fd_conexion;
 }
+
+void enviar_pcb(int fd, t_pcb* pcb, op_code cod_op){
+
+  t_paquete* paquete = malloc(sizeof(t_paquete));
+
+  t_buffer* buffer = buffer_create(sizeof(t_pcb));
+  pcb_serializar(pcb, buffer);
+  paquete->buffer = buffer;
+  paquete->cod_op = cod_op;
+  
+  void* a_enviar = malloc(buffer->size + sizeof(uint8_t) + sizeof(uint32_t));
+  int offset = 0;
+
+  memcpy(a_enviar + offset, &(paquete->cod_op), sizeof(uint8_t));
+  offset += sizeof(uint8_t);
+
+  memcpy(a_enviar + offset, &(paquete->buffer->size), sizeof(uint32_t));
+  offset += sizeof(uint32_t);
+
+  memcpy(a_enviar + offset, paquete->buffer->stream, paquete->buffer->size);
+
+  send(fd, a_enviar, buffer->size + sizeof(uint8_t) + sizeof(uint32_t), 0);
+
+  free(a_enviar);
+  buffer_destroy(paquete->buffer);
+  free(paquete);
+  return;
+}
+
+t_pcb* recibir_pcb(int fd){
+
+  uint32_t size;
+  if(recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0){
+    return NULL;
+  }
+  t_buffer* buffer = buffer_create(size);
+
+  if (recibir_todo(fd, buffer->stream, size) != 0) {
+    buffer_destroy(buffer);
+    return NULL;
+  }
+
+  t_pcb* pcb = pcb_deserializar(buffer);
+  buffer_destroy(buffer);
+
+  return pcb;
+}
+
+

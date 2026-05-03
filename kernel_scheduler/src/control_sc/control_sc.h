@@ -2,14 +2,75 @@
 #ifndef CONTROL_SC_H_
 #define CONTROL_SC_H_
 
+#include <utils/protocolos.h>
+#include <utils/hello.h>
 #include <commons/config.h>
 #include <commons/log.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <semaphore.h>
+#include <pthread.h>
 
+extern t_list* cola_NEW;
+extern t_list* cola_READY;
+extern t_list* cola_EXIT;
+extern t_list* lista_cpus;
+extern t_list* lista_ejecuciones;
+extern t_list* lista_interfaces_conectadas;
 
+extern pthread_mutex_t mutex_NEW;
+extern pthread_mutex_t mutex_READY;
+extern pthread_mutex_t mutex_EXIT;
+extern pthread_mutex_t mutex_lista_cpus;
+extern pthread_mutex_t mutex_ejecuciones;
+extern pthread_mutex_t mutex_lista_interfaces;
+
+extern sem_t sem_procesos_new;
+extern sem_t sem_procesos_ready;
+extern sem_t sem_cpus_libres;
+
+extern t_pcb* pcb_en_exe;
+extern pthread_mutex_t mutex_EXEC;
+typedef struct{
+    t_log* log_sc;
+    t_config* config_sc;
+} corto_plazo_args;
+typedef struct{
+    int fd_cpu;
+    uint32_t pid_a_monitorear;
+    int valor_quantum;
+    t_log* log_sc;
+} t_args_quantum;
+typedef struct{
+    int socket_cpu;
+    t_pcb* pcb;
+} t_ejecucion;
+
+typedef struct{
+    int socket;
+    io_tipo tipo;
+    t_list* procesos_bloqueados;
+    pthread_mutex_t mutex_cola;
+} t_interfaz_io;
 
 bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc);
 void finalizar_sc(t_config** config_sc, t_log** log_sc, int fd_escucha, int fd_kernelmemory);
+void iniciar_planificador();
+
+void* hilo_largo_plazo(void* args);
+void* hilo_corto_plazo(void* args);
+
+t_pcb* planificar_segun_algoritmo(char* algoritmo);
+int obtener_cpu_libre();
+void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc);
+void registrar_ejecucion(int socket, t_pcb* pcb);
+void borrar_ejecucion(int socket, uint32_t pid);
+t_pcb* obtener_pcb_ejecucion(int socket);
+bool existe_en_lista(int socket, uint32_t pid);
+void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer* buffer);
+void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger);
+t_interfaz_io* buscar_interfaz_por_tipo(io_tipo tipo_buscado);
+void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, uint32_t pid, uint32_t tiempo, uint32_t tam);
 
 #endif
