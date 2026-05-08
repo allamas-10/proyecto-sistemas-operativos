@@ -112,18 +112,9 @@ void* hilo_finalizador(void* args){
         t_buffer* buffer = buffer_create(sizeof(uint32_t));
         buffer_add_uint32(buffer, pcb->pid);
 
-        void* a_enviar = malloc(buffer->size + sizeof(op_code) + sizeof(uint32_t));
-        int offset = 0;
-        memcpy(a_enviar + offset, &op, sizeof(op_code));
-        offset += sizeof(op_code);
-        memcpy(a_enviar + offset, &buffer->size, sizeof(uint32_t));
-        offset += sizeof(uint32_t);
-        memcpy(a_enviar + offset, buffer->stream, buffer->size);
-
-        send(socket_memory, a_enviar, buffer->size + sizeof(uint32_t) + sizeof(op_code), 0);
+        enviar_paquete(socket_memory, op, buffer);
 
         buffer_destroy(buffer);
-        free(a_enviar);
         free(pcb);
     }
     return NULL;
@@ -172,14 +163,14 @@ void* hilo_corto_plazo(void* args){
 
         log_info(temp_args->log_sc, "## (%d) Pasa del estado READY a EXEC", pcb_a_ejecutar->pid);
         
-        int fd_cpu = obtener_cpu_libre();
-        registrar_ejecucion(fd_cpu, pcb_a_ejecutar);
+        t_cpu* cpu_libre = obtener_cpu_libre();
+        registrar_ejecucion(cpu_libre, pcb_a_ejecutar);
 
-        enviar_pcb(fd_cpu, pcb_a_ejecutar, OP_PCB);
+        enviar_pcb(cpu_libre->socket, pcb_a_ejecutar, OP_PCB);
 
         if(strcmp(algoritmo, "RR") == 0){
             int valor_quantum = config_get_int_value(temp_args->config_sc, "RR_QUANTUM");
-            iniciar_hilo_quantum(pcb_a_ejecutar, fd_cpu, valor_quantum, temp_args->log_sc);
+            iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, valor_quantum, temp_args->log_sc);
         }
     }
 
@@ -215,13 +206,13 @@ void* hilo_timer_quantum(void* args){
     return NULL;
 }
 
-int obtener_cpu_libre(){
+t_cpu* obtener_cpu_libre(){
 
     pthread_mutex_lock(&mutex_lista_cpus);
-    void* p = list_remove(lista_cpus, 0);
+    t_cpu* p = list_remove(lista_cpus, 0);
     pthread_mutex_unlock(&mutex_lista_cpus);
 
-    return (int)(intptr_t)p;
+    return (t_cpu*)p;
 }
 
 void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc){
@@ -238,10 +229,11 @@ void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_lo
     return;
 }
 
-void registrar_ejecucion(int socket, t_pcb* pcb){
+void registrar_ejecucion(t_cpu* cpu, t_pcb* pcb){
 
     t_ejecucion* ejec = malloc(sizeof(t_ejecucion));
-    ejec->socket_cpu = socket;
+    ejec->socket_cpu = cpu->socket;
+    ejec->cpu_id = cpu->id;
     ejec->pcb = pcb;
     pthread_mutex_lock(&mutex_ejecuciones);
     list_add(lista_ejecuciones, ejec);

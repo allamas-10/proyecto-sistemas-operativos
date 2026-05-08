@@ -38,10 +38,10 @@ void atender_cliente(void* args){
     int socket_memory = temp_args->fd_kernelmemory;
     t_log* logger = temp_args->log_sc;
     t_config* config = temp_args->config_sc;
-    free(args);
     free(temp_args);
 
     op_code cod_op;
+    uint32_t cpu_id;
 
     //Recibimos el handshake para luego evaluarlo
     if(recv(socket_cliente, &cod_op, sizeof(op_code), MSG_WAITALL) <= 0){
@@ -56,15 +56,19 @@ void atender_cliente(void* args){
     switch (cod_op)
     {
     case OP_CPU:
-    
+
+        recv(socket_cliente, &cpu_id, sizeof(uint32_t), MSG_WAITALL);
         send(socket_cliente, &resultOk, sizeof(int32_t), 0);
+        t_cpu* nueva_cpu = malloc(sizeof(t_cpu));
+        nueva_cpu->id = cpu_id;
+        nueva_cpu->socket = socket_cliente;
         sem_post(&sem_cpus_libres);
 
         pthread_mutex_lock(&mutex_lista_cpus);
-        list_add(lista_cpus, (void*) (intptr_t) socket_cliente);
+        list_add(lista_cpus, nueva_cpu);
         pthread_mutex_unlock(&mutex_lista_cpus);
 
-        gestionar_cpu(socket_cliente, socket_memory, logger, config, cod_op);
+        gestionar_cpu(socket_cliente, cpu_id, socket_memory, logger, config, cod_op);
         break;
     case OP_IO:
 
@@ -81,26 +85,29 @@ void atender_cliente(void* args){
     return;
 }
 
-void gestionar_cpu(int socket, int socket_memory, t_log* logger, t_config* config, op_code cod_op){
-    log_info(logger, "## CPU %d Conectada", socket);
+void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_config* config, op_code cod_op){
+    log_info(logger, "## CPU %d Conectada", cpu_id);
+
     while(1){
         
         if(recv(socket, &cod_op, sizeof(cod_op), MSG_WAITALL) <= 0){
-            log_warning(logger, "CPU %d desconectada\n", socket);
+            log_warning(logger, "CPU %d desconectada\n", cpu_id);
 
             pthread_mutex_lock(&mutex_lista_cpus);
 
-            bool _es_la_misma_cpu(void* p){ return (int)(intptr_t)p == socket;}
+            bool _es_la_misma_cpu(void* p){ return ((t_cpu*)p)->id == cpu_id;}
             void* cpu_encontrada = list_remove_by_condition(lista_cpus, _es_la_misma_cpu);
 
             if(cpu_encontrada != NULL){
                 //Si se encontraba en la lista entonces le restamos un valor al semaforo
+                free(cpu_encontrada);
                 sem_wait(&sem_cpus_libres);
             }
 
         pthread_mutex_unlock(&mutex_lista_cpus);
 
         close(socket);
+        return;
         }
 
         switch (cod_op)

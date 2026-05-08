@@ -1,5 +1,7 @@
 #include <control_sc/control_sc.h>
 #include <servidor/servidor.h>
+#include <utils/hello.h>
+#include <comunicacion_memoria/comunicacion_memoria.h>
 
 int main(int argc, char* argv[]) {
     saludar("kernel_scheduler");
@@ -7,8 +9,8 @@ int main(int argc, char* argv[]) {
     t_config* config_sc = NULL;
     t_log* log_sc = NULL;
 
-    if(argc < 2){
-        fprintf(stderr, "Usar: %s [archivo config]\n", argv[0]);
+    if(argc < 3){
+        fprintf(stderr, "Usar: %s [archivo config] [Path Proceso Inicial]\n", argv[0]);
         return EXIT_FAILURE;
     }
     if(!iniciar_sc(argv[1], &config_sc, &log_sc)){
@@ -53,8 +55,23 @@ int main(int argc, char* argv[]) {
         return EXIT_SUCCESS; 
     }
 
+    if (enviar_handshake(fd_kernelmemory, OP_SCH) < 0) {
+        log_error(log_sc, "Handshake OP_SCH con Kernel Memory falló");
+        finalizar_sc(&config_sc, &log_sc, -1, fd_kernelmemory);
+        return EXIT_FAILURE;
+    }
+
     log_info(log_sc, "## Conectado a Kernel Memory\n");
-    
+    char* path_proceso_inicial = argv[2];
+    notificar_creacion_a_memoria(fd_kernelmemory, 0, path_proceso_inicial);
+
+    kernel_memory_args kernelmemory_args;
+    kernelmemory_args.log_sc = log_sc;
+    kernelmemory_args.socket = fd_kernelmemory;
+    pthread_t thread_mem;
+    pthread_create(&thread_mem, NULL, hilo_escucha_memoria, &kernelmemory_args);
+    pthread_detach(thread_mem);
+
     
     char* port_escucha = config_get_string_value(config_sc, "PORT");
     if(strcmp(port_escucha, "") == 0){
@@ -82,13 +99,13 @@ int main(int argc, char* argv[]) {
     pthread_create(&thread_largo_plazo, NULL, hilo_largo_plazo, log_sc);
     pthread_detach(thread_largo_plazo);
 
-    corto_plazo_args* args = malloc(sizeof(corto_plazo_args));
-    args->config_sc = config_sc;
-    args->log_sc = log_sc;
+    /* No liberar: el hilo detach usa estos campos durante todo el ciclo de vida del proceso. */
+    static corto_plazo_args args_corto_plazo;
+    args_corto_plazo.config_sc = config_sc;
+    args_corto_plazo.log_sc = log_sc;
     pthread_t thread_corto_plazo;
-    pthread_create(&thread_corto_plazo, NULL, hilo_corto_plazo, args);
+    pthread_create(&thread_corto_plazo, NULL, hilo_corto_plazo, &args_corto_plazo);
     pthread_detach(thread_corto_plazo);
-    free(args);
 
     pthread_t thread_finalizador;
     pthread_create(&thread_finalizador, NULL, hilo_finalizador, &fd_kernelmemory);

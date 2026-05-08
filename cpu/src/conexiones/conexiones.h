@@ -7,6 +7,6 @@
 int conectar_a_modulo(char* nombre_modulo);
 
 // identificarse ante el modulo como CPU
-void enviar_handshake(int fd, char* cpu_id);
+void enviar_handshake_cpu(int fd, char *cpu_id);
 
 #endif

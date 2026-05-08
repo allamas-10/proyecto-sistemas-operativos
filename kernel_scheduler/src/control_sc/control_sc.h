@@ -6,6 +6,7 @@
 #include <utils/hello.h>
 #include <commons/config.h>
 #include <commons/log.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <semaphore.h>
@@ -34,6 +35,11 @@ extern sem_t sem_procesos_exit;
 
 extern t_pcb* pcb_en_exe;
 extern pthread_mutex_t mutex_EXEC;
+
+typedef struct{
+    uint32_t id;
+    int socket;
+} t_cpu;
 typedef struct{
     t_log* log_sc;
     t_config* config_sc;
@@ -46,6 +52,7 @@ typedef struct{
 } t_args_quantum;
 typedef struct{
     int socket_cpu;
+    uint32_t cpu_id;
     t_pcb* pcb;
 } t_ejecucion;
 
@@ -73,9 +80,9 @@ void* hilo_corto_plazo(void* args);
 void* hilo_finalizador(void* args);
 
 t_pcb* planificar_segun_algoritmo(char* algoritmo);
-int obtener_cpu_libre();
+t_cpu* obtener_cpu_libre();
 void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc);
-void registrar_ejecucion(int socket, t_pcb* pcb);
+void registrar_ejecucion(t_cpu* cpu, t_pcb* pcb);
 void borrar_ejecucion(int socket, uint32_t pid);
 t_pcb* obtener_pcb_ejecucion(int socket);
 bool existe_en_lista(int socket, uint32_t pid);
