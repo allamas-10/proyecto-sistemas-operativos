@@ -39,10 +39,6 @@ static void desregistrar_scheduler_fd(int fd, t_log *logger) {
     log_info(logger, "## Kernel Memory: scheduler desregistrado de notificaciones (FD %d)", fd);
 }
 
-/**
- * Envía `OP_NOTIF_MEMORIA` + delta con `enviar_cod_op` / `enviar_int32` de utils (internamente `send`).
- * El scheduler aún no consume estos mensajes.
- */
 static void notificar_memoria_scheduler(int32_t delta_bytes, t_log *logger) {
     pthread_mutex_lock(&g_mtx_sch);
     int sch = g_fd_sch;
@@ -53,18 +49,17 @@ static void notificar_memoria_scheduler(int32_t delta_bytes, t_log *logger) {
         return;
     }
 
+    t_buffer *buffer = buffer_create(sizeof(int32_t));
+    if (buffer == NULL) {
+        log_error(logger, "No se pudo crear buffer para OP_NOTIF_MEMORIA");
+        return;
+    }
+    buffer_add(buffer, &delta_bytes, sizeof(int32_t));
+
     pthread_mutex_lock(&g_mtx_envio_sch);
-    if (enviar_cod_op(sch, OP_NOTIF_MEMORIA) != 0) {
-        log_error(logger, "No se pudo enviar OP_NOTIF_MEMORIA al scheduler");
-        pthread_mutex_unlock(&g_mtx_envio_sch);
-        return;
-    }
-    if (enviar_int32(sch, delta_bytes) != 0) {
-        log_error(logger, "No se pudo enviar delta de memoria al scheduler");
-        pthread_mutex_unlock(&g_mtx_envio_sch);
-        return;
-    }
+    enviar_paquete(sch, OP_NOTIF_MEMORIA, buffer);
     pthread_mutex_unlock(&g_mtx_envio_sch);
+    buffer_destroy(buffer);
 
     log_info(logger, "## OP_NOTIF_MEMORIA enviada al scheduler: %" PRId32 " bytes", delta_bytes);
 }
@@ -86,14 +81,13 @@ static int32_t negativo_mem_stick(uint32_t mem_bytes, t_log *logger) {
 }
 
 static void atender_cpu(int fd, t_log *logger) {
-    for (;;) {
-        uint8_t cod8 = 0;
-        ssize_t n = recv(fd, &cod8, sizeof(cod8), MSG_WAITALL);
-        if (n <= 0) {
+    while (1) {
+        op_code cod_op = 0;
+        if (recv(fd, &cod_op, sizeof(op_code), MSG_WAITALL) <= 0) {
             break;
         }
 
-        if (cod8 == (uint8_t)OP_PCB) {
+        if (cod_op == OP_PCB) {
             uint32_t size = 0;
             if (recv(fd, &size, sizeof(size), MSG_WAITALL) <= 0) {
                 break;
@@ -115,7 +109,7 @@ static void atender_cpu(int fd, t_log *logger) {
             continue;
         }
 
-        log_warning(logger, "Operación desconocida desde CPU (cod=%u); cierro conexión", (unsigned)cod8);
+        log_warning(logger, "Operación desconocida desde CPU (cod=%d); cierro conexión", (int)cod_op);
         break;
     }
 
@@ -124,7 +118,7 @@ static void atender_cpu(int fd, t_log *logger) {
 }
 
 static void drenar_socket_hasta_cierre(int fd) {
-    for (;;) {
+    while (1) {
         char tmp[256];
         ssize_t r = recv(fd, tmp, sizeof(tmp), 0);
         if (r <= 0) {
@@ -139,23 +133,36 @@ static void bucle_hasta_cierre(int fd, t_log *logger, const char *rol) {
     close(fd);
 }
 
-static void atender_kernel_scheduler(int fd, t_log *logger, t_config *cfg) {
+static void atender_kernel_scheduler(int fd, t_log *logger, configKernelMemory *cfg) {
     registrar_scheduler_fd(fd, logger);
 
-    for (;;) {
+    while (1) {
         op_code op;
-        ssize_t n = recv(fd, &op, sizeof(op), MSG_WAITALL);
-        if (n <= 0) {
+        if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
             break;
         }
 
         if (op == OP_CREAR_CONTEXTO_PROCESO) {
-            uint32_t pid = 0;
-            char *ruta_rel = NULL;
-            if (recibir_crear_contexto_proceso_payload(fd, &pid, &ruta_rel) != 0) {
+            uint32_t size = 0;
+            if (recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0) {
+                log_error(logger, "Error al recibir size de OP_CREAR_CONTEXTO_PROCESO");
+                break;
+            }
+
+            t_buffer *buffer = buffer_create(size);
+            if (buffer == NULL) {
+                log_error(logger, "No se pudo crear buffer para OP_CREAR_CONTEXTO_PROCESO");
+                break;
+            }
+            if (recv(fd, buffer->stream, size, MSG_WAITALL) <= 0) {
+                buffer_destroy(buffer);
                 log_error(logger, "Error al recibir payload de OP_CREAR_CONTEXTO_PROCESO");
                 break;
             }
+
+            uint32_t pid = buffer_read_uint32(buffer);
+            char *ruta_rel = buffer_read_string(buffer);
+            buffer_destroy(buffer);
 
             t_pcb *pcb = km_procesar_solicitud_crear_contexto_desde_scheduler(pid, ruta_rel, cfg, logger);
             free(ruta_rel);
@@ -183,15 +190,16 @@ static void atender_memory_stick_hasta_desconexion(int fd, t_log *logger, uint32
     close(fd);
 }
 
-void km_procesar_conexion_cliente(int fd, t_log *logger, t_config *cfg) {
-    op_code op = recibir_handshake(fd);
-    if (op == OP_HANDSHAKE_INVALID) {
+void km_procesar_conexion_cliente(int fd, t_log *logger, configKernelMemory *cfg) {
+    op_code op = 0;
+    if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
         log_error(logger, "Handshake inválido o conexión cerrada (FD %d)", fd);
         close(fd);
         return;
     }
 
-    if (enviar_ack(fd, 0) != 0) {
+    int32_t ack = 0;
+    if (send(fd, &ack, sizeof(int32_t), 0) <= 0) {
         log_error(logger, "No se pudo enviar ACK de handshake (FD %d)", fd);
         close(fd);
         return;
@@ -215,7 +223,7 @@ void km_procesar_conexion_cliente(int fd, t_log *logger, t_config *cfg) {
 
         case OP_STICK: {
             uint32_t mem_bytes = 0;
-            if (recibir_uint32(fd, &mem_bytes) != 0) {
+            if (recv(fd, &mem_bytes, sizeof(uint32_t), MSG_WAITALL) <= 0) {
                 log_error(logger, "Memory Stick: no se pudo leer cantidad de memoria (FD %d)", fd);
                 close(fd);
                 return;

@@ -1,7 +1,7 @@
 #ifndef CONTEXTO_PROCESO_H_
 #define CONTEXTO_PROCESO_H_
 
-#include <commons/config.h>
+#include "config/config.h"
 #include <commons/log.h>
 #include <stdint.h>
 #include <utils/protocolos.h>
@@ -20,6 +20,6 @@ void km_destruir_contexto_proceso(t_pcb *pcb);
  * del scheduler y delega en `km_crear_contexto_ejecucion_proceso`.
  */
 t_pcb *km_procesar_solicitud_crear_contexto_desde_scheduler(uint32_t pid, const char *ruta_relativa_instrucciones,
-                                                            t_config *cfg, t_log *logger);
+                                                            configKernelMemory *cfg, t_log *logger);
 
 #endif
