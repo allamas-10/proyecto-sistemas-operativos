@@ -170,6 +170,7 @@ static void atender_kernel_scheduler(int fd, t_log *logger, configKernelMemory *
             if (pcb != NULL) {
                 km_destruir_contexto_proceso(pcb);
             }
+            
             continue;
         }
 
