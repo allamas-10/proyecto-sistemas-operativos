@@ -5,7 +5,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
-#include <sys/socket.h>
 #include <signal.h>
 #include <netdb.h>
 #include <string.h>
@@ -34,7 +33,8 @@ typedef enum{
     /** Kernel Memory → Kernel Scheduler: variación de memoria por memory stick (`int32_t` en wire). */
     OP_NOTIF_MEMORIA,
     // Kernel Memory -> Kernel Scheduler: si hay corrupcion de memoria
-    OP_NOTIF_BSOD
+    OP_NOTIF_BSOD,
+    OP_FETCH_INSTRUCCION // CPU -> Kernel Memory: hacer el fetch
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */

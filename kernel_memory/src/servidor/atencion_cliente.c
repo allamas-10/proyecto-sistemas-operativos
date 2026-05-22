@@ -194,17 +194,23 @@ static void atender_kernel_scheduler(int fd, t_log *logger,
       }
       continue;
     }
+    if (pcb != NULL) {
+      km_destruir_contexto_proceso(pcb);
+    }
 
-    log_warning(
-        logger,
-        "Operación desde Kernel Scheduler no soportada (op=%d); cierro sesión",
-        (int)op);
-    break;
+    continue;
   }
 
-  desregistrar_scheduler_fd(fd, logger);
-  log_info(logger, "Kernel Scheduler desconectado (FD %d)", fd);
-  close(fd);
+  log_warning(
+      logger,
+      "Operación desde Kernel Scheduler no soportada (op=%d); cierro sesión",
+      (int)op);
+  break;
+}
+
+desregistrar_scheduler_fd(fd, logger);
+log_info(logger, "Kernel Scheduler desconectado (FD %d)", fd);
+close(fd);
 }
 
 static void atender_memory_stick_hasta_desconexion(int fd, t_log *logger,
