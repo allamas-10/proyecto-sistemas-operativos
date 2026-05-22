@@ -5,10 +5,11 @@
 #include <commons/log.h>
 extern t_log* logger;
 
+// Se le asigna un valor por el orden en que se encuentran
 typedef enum {
-    NOOP,
-    SET,
-    SUM,
+    NOOP, // = 0
+    SET, // = 1
+    SUM, // = 2 (así sucesivamente)
     SUB,
     JNZ,
     COPY_MEM,
@@ -32,9 +33,19 @@ typedef struct {
     int num_params;
 } t_instruccion;
 
+
+typedef enum {
+    CONTINUAR,
+    CONTINUAR_SIN_PC,  // la instrucción ya modificó el PC
+    SYSCALL,
+    ERROR
+} t_resultado_execute;
+
+
+
 char*        fetch(t_pcb* pcb, int fd_memory); 
 t_instruccion decode(char* linea);
-void         execute(t_instruccion inst, t_pcb* pcb, int fd_scheduler);
+t_resultado_execute execute(t_instruccion inst, t_pcb* pcb);
 void         check_interrupt(t_pcb* pcb, int fd_scheduler);
 
 #endif
