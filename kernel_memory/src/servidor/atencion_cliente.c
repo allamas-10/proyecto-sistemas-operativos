@@ -16,7 +16,7 @@
 
 static int g_fd_sch = -1;
 static pthread_mutex_t g_mtx_sch = PTHREAD_MUTEX_INITIALIZER;
-/** Serializa envíos hacia el scheduler (mismo FD que puede recibir en otro
+/** Serializa env?os hacia el scheduler (mismo FD que puede recibir en otro
  * hilo). */
 static pthread_mutex_t g_mtx_envio_sch = PTHREAD_MUTEX_INITIALIZER;
 
@@ -25,7 +25,7 @@ static void registrar_scheduler_fd(int fd, t_log *logger) {
   if (g_fd_sch >= 0 && g_fd_sch != fd) {
     log_warning(
         logger,
-        "Nueva sesión de scheduler (FD %d); cerrando la anterior (FD %d)", fd,
+        "Nueva sesi?n de scheduler (FD %d); cerrando la anterior (FD %d)", fd,
         g_fd_sch);
     close(g_fd_sch);
   }
@@ -110,7 +110,7 @@ static void atender_cpu(int fd, t_log *logger) {
       }
       t_buffer *buf = buffer_create(size);
       if (buf == NULL) {
-        log_error(logger, "buffer_create falló al recibir PCB");
+        log_error(logger, "buffer_create fall? al recibir PCB");
         break;
       }
       if (recv(fd, buf->stream, size, MSG_WAITALL) <= 0) {
@@ -126,7 +126,7 @@ static void atender_cpu(int fd, t_log *logger) {
     }
 
     log_warning(logger,
-                "Operación desconocida desde CPU (cod=%d); cierro conexión",
+                "Operaci?n desconocida desde CPU (cod=%d); cierro conexi?n",
                 (int)cod_op);
     break;
   }
@@ -194,23 +194,17 @@ static void atender_kernel_scheduler(int fd, t_log *logger,
       }
       continue;
     }
-    if (pcb != NULL) {
-      km_destruir_contexto_proceso(pcb);
-    }
 
-    continue;
+    log_warning(
+        logger,
+        "Operaci?n desde Kernel Scheduler no soportada (op=%d); cierro sesi?n",
+        (int)op);
+    break;
   }
 
-  log_warning(
-      logger,
-      "Operación desde Kernel Scheduler no soportada (op=%d); cierro sesión",
-      (int)op);
-  break;
-}
-
-desregistrar_scheduler_fd(fd, logger);
-log_info(logger, "Kernel Scheduler desconectado (FD %d)", fd);
-close(fd);
+  desregistrar_scheduler_fd(fd, logger);
+  log_info(logger, "Kernel Scheduler desconectado (FD %d)", fd);
+  close(fd);
 }
 
 static void atender_memory_stick_hasta_desconexion(int fd, t_log *logger,
@@ -219,7 +213,7 @@ static void atender_memory_stick_hasta_desconexion(int fd, t_log *logger,
   notificar_memoria_scheduler(negativo_mem_stick(mem_bytes, logger), logger);
   log_info(
       logger,
-      "## Memory Stick desconectado (FD %d); notificada liberación de %" PRIu32
+      "## Memory Stick desconectado (FD %d); notificada liberaci?n de %" PRIu32
       " bytes",
       fd, mem_bytes);
   close(fd);
@@ -229,7 +223,7 @@ void km_procesar_conexion_cliente(int fd, t_log *logger,
                                   configKernelMemory *cfg) {
   op_code op = 0;
   if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
-    log_error(logger, "Handshake inválido o conexión cerrada (FD %d)", fd);
+    log_error(logger, "Handshake inv?lido o conexi?n cerrada (FD %d)", fd);
     close(fd);
     return;
   }
@@ -251,7 +245,7 @@ void km_procesar_conexion_cliente(int fd, t_log *logger,
     log_info(logger, "## Kernel Scheduler conectado (FD %d)", fd);
     if (cfg == NULL) {
       log_error(logger,
-                "Sin configuración cargada; no se puede atender al scheduler");
+                "Sin configuraci?n cargada; no se puede atender al scheduler");
       close(fd);
       return;
     }
@@ -282,7 +276,7 @@ void km_procesar_conexion_cliente(int fd, t_log *logger,
   default:
     log_warning(
         logger,
-        "Handshake con código de operación desconocido (%d); cierro (FD %d)",
+        "Handshake con c?digo de operaci?n desconocido (%d); cierro (FD %d)",
         (int)op, fd);
     close(fd);
     break;
