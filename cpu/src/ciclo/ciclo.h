@@ -1,0 +1,51 @@
+#ifndef CICLO_H
+#define CICLO_H
+
+#include <utils/protocolos.h>
+#include <commons/log.h>
+extern t_log* logger;
+
+// Se le asigna un valor por el orden en que se encuentran
+typedef enum {
+    NOOP, // = 0
+    SET, // = 1
+    SUM, // = 2 (así sucesivamente)
+    SUB,
+    JNZ,
+    COPY_MEM,
+    MOV_IN,
+    MOV_OUT,
+    MUTEX_CREATE,
+    MUTEX_LOCK,
+    MUTEX_UNLOCK,
+    MEM_ALLOC,
+    MEM_FREE,
+    SLEEP,
+    STDOUT,
+    STDIN,
+    INIT_PROC,
+    INST_EXIT, 
+} t_tipo_instruccion; //acordarse de ver porque EXIT puede entrar en conflicto
+
+typedef struct {
+    t_tipo_instruccion tipo;
+    char* params[4]; //es la máxima cantidad de parametros que tienen las instrucciones en el enunciado (en realidad son 2, pero para asegurar)
+    int num_params;
+} t_instruccion;
+
+
+typedef enum {
+    CONTINUAR,
+    CONTINUAR_SIN_PC,  // la instrucción ya modificó el PC
+    SYSCALL,
+    ERROR
+} t_resultado_execute;
+
+
+
+char*        fetch(t_pcb* pcb, int fd_memory); 
+t_instruccion decode(char* linea);
+t_resultado_execute execute(t_instruccion inst, t_pcb* pcb);
+void         check_interrupt(t_pcb* pcb, int fd_scheduler);
+
+#endif
