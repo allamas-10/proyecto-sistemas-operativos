@@ -78,6 +78,34 @@ static void notificar_memoria_scheduler(int32_t delta_bytes, t_log *logger) {
            delta_bytes);
 }
 
+static void notificar_contexto_creado_scheduler(uint32_t pid, t_log *logger) {
+  pthread_mutex_lock(&g_mtx_sch);
+  int sch = g_fd_sch;
+  pthread_mutex_unlock(&g_mtx_sch);
+
+  if (sch < 0) {
+    log_warning(logger,
+                "Sin scheduler conectado; se descarta OP_NOTIF_CONTEXTO_CREADO (pid=%u)",
+                pid);
+    return;
+  }
+
+  t_buffer *buffer = buffer_create(sizeof(uint32_t));
+  if (buffer == NULL) {
+    log_error(logger, "No se pudo crear buffer para OP_NOTIF_CONTEXTO_CREADO");
+    return;
+  }
+  buffer_add_uint32(buffer, pid);
+
+  pthread_mutex_lock(&g_mtx_envio_sch);
+  enviar_paquete(sch, OP_NOTIF_CONTEXTO_CREADO, buffer);
+  pthread_mutex_unlock(&g_mtx_envio_sch);
+  buffer_destroy(buffer);
+
+  log_info(logger,
+           "## OP_NOTIF_CONTEXTO_CREADO enviada al scheduler: pid=%u", pid);
+}
+
 static int32_t positivo_mem_stick(uint32_t mem_bytes, t_log *logger) {
   if (mem_bytes > (uint32_t)INT32_MAX) {
     log_warning(logger, "Memoria del stick > INT32_MAX; se notifica %" PRId32,
@@ -121,6 +149,28 @@ static void atender_cpu(int fd, t_log *logger) {
       buffer_destroy(buf);
       if (pcb != NULL) {
         km_atencion_cpu_procesar_pcb(pcb, logger);
+        free(pcb);
+      }
+      continue;
+    }
+
+    if (cod_op == OP_FETCH_INSTRUCCION) {
+      uint32_t pid = 0;
+      uint32_t pc = 0;
+      if (recibir_uint32(fd, &pid) != 0 || recibir_uint32(fd, &pc) != 0) {
+        log_error(logger, "FETCH: error al recibir pid/pc");
+        break;
+      }
+
+      uint32_t delay = km_get_instruction_delay_ms();
+      if (delay > 0) {
+        usleep((useconds_t)delay * 1000U);
+      }
+
+      const char *linea = km_fetch_instruccion_linea(pid, pc, logger);
+      if (enviar_respuesta_fetch_instruccion(fd, linea) != 0) {
+        log_error(logger, "FETCH: error al enviar instrucci?n (pid=%u pc=%u)", pid, pc);
+        break;
       }
       continue;
     }
@@ -185,12 +235,14 @@ static void atender_kernel_scheduler(int fd, t_log *logger,
       char *ruta_rel = buffer_read_string(buffer);
       buffer_destroy(buffer);
 
-      t_pcb *pcb = km_procesar_solicitud_crear_contexto_desde_scheduler(
+      t_ctx *ctx = km_procesar_solicitud_crear_contexto_desde_scheduler(
           pid, ruta_rel, cfg, logger);
       free(ruta_rel);
 
-      if (pcb != NULL) {
-        km_destruir_contexto_proceso(pcb);
+      if (ctx == NULL) {
+        log_error(logger, "No se pudo crear contexto para pid=%u", pid);
+      } else {
+        notificar_contexto_creado_scheduler(pid, logger);
       }
       continue;
     }

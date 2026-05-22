@@ -1,5 +1,7 @@
 #include "utils/protocolos.h"
 
+#include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 void registros_inicializar_cero(t_registros *regs) {
@@ -166,4 +168,129 @@ t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
 
   log_info(logger, "## (%d) Se crea el proceso en Estado: NEW", pcb->pid);
   return pcb;
+}
+
+static void trim_linea(char *s) {
+    if (s == NULL) {
+        return;
+    }
+    size_t n = strlen(s);
+    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r' || isspace((unsigned char)s[n - 1]))) {
+        s[--n] = '\0';
+    }
+    char *inicio = s;
+    while (*inicio && isspace((unsigned char)*inicio)) {
+        inicio++;
+    }
+    if (inicio != s) {
+        memmove(s, inicio, strlen(inicio) + 1);
+    }
+}
+
+t_ctx *ctx_crear(uint32_t pid) {
+    t_ctx *ctx = calloc(1, sizeof(t_ctx));
+    if (ctx == NULL) {
+        return NULL;
+    }
+    ctx->pid = pid;
+    registros_inicializar_cero(&ctx->registros);
+    return ctx;
+}
+
+void ctx_destruir(t_ctx *ctx) {
+    if (ctx == NULL) {
+        return;
+    }
+    if (ctx->instrucciones != NULL) {
+        for (uint32_t i = 0; i < ctx->cant_instrucciones; i++) {
+            free(ctx->instrucciones[i]);
+        }
+        free(ctx->instrucciones);
+    }
+    free(ctx);
+}
+
+int ctx_cargar_instrucciones_desde_archivo(t_ctx *ctx, const char *ruta_absoluta, t_log *logger) {
+    if (ctx == NULL || ruta_absoluta == NULL) {
+        return -1;
+    }
+
+    FILE *archivo = fopen(ruta_absoluta, "r");
+    if (archivo == NULL) {
+        log_error(logger, "No se pudo abrir el archivo de pseudocódigo: %s", ruta_absoluta);
+        return -1;
+    }
+
+    char *linea = NULL;
+    size_t cap = 0;
+    ssize_t leidos;
+    uint32_t capacidad = 8;
+    char **lineas = calloc(capacidad, sizeof(char *));
+    if (lineas == NULL) {
+        fclose(archivo);
+        return -1;
+    }
+    uint32_t cant = 0;
+
+    while ((leidos = getline(&linea, &cap, archivo)) != -1) {
+        trim_linea(linea);
+        if (linea[0] == '\0') {
+            continue;
+        }
+        if (cant >= capacidad) {
+            capacidad *= 2;
+            char **nuevo = realloc(lineas, capacidad * sizeof(char *));
+            if (nuevo == NULL) {
+                free(linea);
+                for (uint32_t i = 0; i < cant; i++) {
+                    free(lineas[i]);
+                }
+                free(lineas);
+                fclose(archivo);
+                return -1;
+            }
+            lineas = nuevo;
+        }
+        lineas[cant] = strdup(linea);
+        if (lineas[cant] == NULL) {
+            free(linea);
+            for (uint32_t i = 0; i < cant; i++) {
+                free(lineas[i]);
+            }
+            free(lineas);
+            fclose(archivo);
+            return -1;
+        }
+        cant++;
+    }
+
+    free(linea);
+    fclose(archivo);
+
+    if (ctx->instrucciones != NULL) {
+        for (uint32_t i = 0; i < ctx->cant_instrucciones; i++) {
+            free(ctx->instrucciones[i]);
+        }
+        free(ctx->instrucciones);
+    }
+
+    ctx->instrucciones = lineas;
+    ctx->cant_instrucciones = cant;
+
+    log_info(logger, "## Contexto pid=%u: %u instrucciones cargadas desde «%s»", ctx->pid, cant,
+             ruta_absoluta);
+    return 0;
+}
+
+const char *ctx_obtener_instruccion(const t_ctx *ctx, uint32_t pc) {
+    if (ctx == NULL || ctx->instrucciones == NULL || pc >= ctx->cant_instrucciones) {
+        return NULL;
+    }
+    return ctx->instrucciones[pc];
+}
+
+void ctx_actualizar_registros(t_ctx *ctx, t_registros regs) {
+    if (ctx != NULL) {
+        ctx->registros = regs;
+    }
 }

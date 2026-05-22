@@ -14,7 +14,7 @@ typedef struct {
     char *puerto;
 } configKernelMemory;
 
-configKernelMemory cargarYMostrarArchivoConfiguracion(t_config *config);
+bool cargarYMostrarArchivoConfiguracion(t_config *config, configKernelMemory *out);
 void liberar_config_kernel_memory(configKernelMemory *cfg);
 
 #endif

@@ -34,6 +34,8 @@ typedef enum{
     OP_NOTIF_MEMORIA,
     // Kernel Memory -> Kernel Scheduler: si hay corrupcion de memoria
     OP_NOTIF_BSOD,
+    /** Kernel Memory → Kernel Scheduler: contexto de ejecución listo (`uint32_t` pid en payload). */
+    OP_NOTIF_CONTEXTO_CREADO,
     OP_FETCH_INSTRUCCION // CPU -> Kernel Memory: hacer el fetch
 } op_code;
 
@@ -77,5 +79,10 @@ int enviar_crear_contexto_proceso(int fd, uint32_t pid, const char *ruta_relativ
  * Retorna 0 si OK, -1 si error.
  */
 int recibir_crear_contexto_proceso_payload(int fd, uint32_t *pid, char **ruta_relativa_instrucciones);
+
+/**
+ * Respuesta a OP_FETCH_INSTRUCCION: `[uint32 size][uint32 str_len][bytes…]` (mismo formato que espera la CPU).
+ */
+int enviar_respuesta_fetch_instruccion(int fd, const char *linea);
 
 #endif
