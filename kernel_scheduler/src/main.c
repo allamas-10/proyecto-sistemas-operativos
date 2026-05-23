@@ -1,7 +1,7 @@
 #include <control_sc/control_sc.h>
 #include <servidor/servidor.h>
 #include <utils/hello.h>
-#include <comunicacion_memoria/comunicacion_memoria.h>
+
 
 int main(int argc, char* argv[]) {
     saludar("kernel_scheduler");
@@ -63,7 +63,7 @@ int main(int argc, char* argv[]) {
 
     log_info(log_sc, "## Conectado a Kernel Memory\n");
     char* path_proceso_inicial = argv[2];
-    notificar_creacion_a_memoria(fd_kernelmemory, 0, path_proceso_inicial);
+    crear_proceso_inicial(path_proceso_inicial, fd_kernelmemory, log_sc);
 
     kernel_memory_args kernelmemory_args;
     kernelmemory_args.log_sc = log_sc;
@@ -87,8 +87,6 @@ int main(int argc, char* argv[]) {
         finalizar_sc(&config_sc, &log_sc, -1, fd_kernelmemory);
         return EXIT_FAILURE;
     }
-
-
 
     log_info(log_sc, "Kernel Scheduler escuchando en el puerto %s", port_escucha);
 

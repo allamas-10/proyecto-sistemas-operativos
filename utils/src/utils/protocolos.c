@@ -92,7 +92,7 @@ char* buffer_read_string(t_buffer* buffer){
   return string;
 }
 
-void registros_serializar(t_registros regs, t_buffer* buffer){
+/*void registros_serializar(t_registros regs, t_buffer* buffer){
 
   buffer_add_uint32(buffer, regs.PC);
   buffer_add_uint8(buffer, regs.AX);
@@ -144,26 +144,4 @@ t_pcb* pcb_deserializar(t_buffer* buffer){
   pcb->registros = registros_deserializar(buffer);
 
   return pcb;
-}
-
-t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
-
-  t_pcb* pcb = malloc(sizeof(t_pcb));
-  pcb->pid = pid;
-  pcb->prioridad = prioridad;
-  pcb->estado = NEW;
-
-  pcb->registros.PC = 0;
-  pcb->registros.AX = 0;
-  pcb->registros.EAX = 0;
-  pcb->registros.BX = 0;
-  pcb->registros.CX = 0;
-  pcb->registros.ECX = 0;
-  pcb->registros.DX = 0;
-  pcb->registros.EDX = 0;
-  pcb->registros.SI = 0;
-  pcb->registros.DI = 0;
-
-  log_info(logger, "## (%d) Se crea el proceso en Estado: NEW", pcb->pid);
-  return pcb;
-}
+}*/

@@ -34,8 +34,6 @@ typedef struct{
     uint32_t pid;
     t_estado estado;
     uint32_t prioridad;
-    t_registros registros;
-    //mas adelante agregamos los punteros a segmentos aca
 } t_pcb;
 
 typedef struct{
@@ -62,11 +60,10 @@ char* buffer_read_string(t_buffer* buffer);
 
 void registros_inicializar_cero(t_registros *regs);
 
-void registros_serializar(t_registros regs, t_buffer* buffer);
+/*void registros_serializar(t_registros regs, t_buffer* buffer);
 t_registros registros_deserializar(t_buffer* buffer);
 void pcb_serializar(t_pcb* pcb, t_buffer* buffer);
 t_pcb* pcb_deserializar(t_buffer* buffer);
-
-t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger);
+*/
 
 #endif

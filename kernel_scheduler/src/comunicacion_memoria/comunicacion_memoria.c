@@ -26,14 +26,25 @@ void* hilo_escucha_memoria(void* args){
             log_error(logger, "Conexión perdida con Kernel Memory");
             return NULL;
         }
+        uint32_t size;
 
         switch (cod_op)
         {
         case OP_NOTIF_BSOD:
+
             log_error(logger, "## Blue Screen Death (BSOD) detectado\n");
             break;
         case OP_NOTIF_MEMORIA:
+
+            int32_t tam_memoria;
             log_info(logger, "## Nueva memoria disponible\n");
+            recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
+            t_buffer* buffer = buffer_create(size);
+            recv(fd_memory, buffer->stream, size, MSG_WAITALL);
+            buffer_read(buffer, &tam_memoria, sizeof(int32_t));
+            buffer_destroy(buffer);
+
+            log_info(logger, "Memoria disponible: %d", (int32_t) tam_memoria);
             break;
         default:
             log_warning(logger, "Mensaje desconocido de memoria\n");

@@ -2,7 +2,6 @@
 
 #include "atencion_cliente.h"
 
-#include <commons/config.h>
 #include <utils/hello.h>
 #include <utils/hilos.h>
 
@@ -23,13 +22,13 @@
 typedef struct {
     int fd;
     t_log *logger;
-    t_config *cfg;
+    configKernelMemory *cfg;
 } cliente_hilo_args_t;
 
 struct km_servidor_multihilo {
     int fd_escucha;
     t_log *logger;
-    t_config *cfg;
+    configKernelMemory *cfg;
     pthread_t hilo_aceptador;
     bool aceptador_creado;
 };
@@ -72,7 +71,7 @@ static void *hilo_atencion_cliente(void *arg) {
     cliente_hilo_args_t *wa = arg;
     int fd = wa->fd;
     t_log *logger = wa->logger;
-    t_config *cfg = wa->cfg;
+    configKernelMemory *cfg = wa->cfg;
     free(wa);
 
     socket_bloqueante(fd);
@@ -106,7 +105,7 @@ static void *hilo_aceptador(void *arg) {
             continue;
         }
 
-        for (;;) {
+        while (1) {
             int cfd = accept(srv->fd_escucha, NULL, NULL);
             if (cfd < 0) {
                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -141,7 +140,7 @@ static void *hilo_aceptador(void *arg) {
     return NULL;
 }
 
-bool km_servidor_multihilo_inicializar(t_log *logger, t_config *cfg, km_servidor_multihilo_t **out) {
+bool km_servidor_multihilo_inicializar(t_log *logger, configKernelMemory *cfg, km_servidor_multihilo_t **out) {
     *out = NULL;
     g_corriendo = 1;
 
@@ -154,18 +153,14 @@ bool km_servidor_multihilo_inicializar(t_log *logger, t_config *cfg, km_servidor
         return false;
     }
 
-    if (!config_has_property(cfg, "PORT")) {
+    if (cfg == NULL || cfg->puerto == NULL || cfg->puerto[0] == '\0') {
         log_error(logger, "Falta PORT en configuración");
         return false;
     }
 
-    int puerto = config_get_int_value(cfg, "PORT");
-    char puerto_str[16];
-    snprintf(puerto_str, sizeof(puerto_str), "%d", puerto);
-
-    int fd_escucha = abrir_conexion_escucha(puerto_str);
+    int fd_escucha = abrir_conexion_escucha(cfg->puerto);
     if (fd_escucha < 0) {
-        log_error(logger, "No se pudo abrir el puerto %d", puerto);
+        log_error(logger, "No se pudo abrir el puerto %s", cfg->puerto);
         return false;
     }
 
@@ -181,7 +176,7 @@ bool km_servidor_multihilo_inicializar(t_log *logger, t_config *cfg, km_servidor
     srv->cfg = cfg;
     srv->aceptador_creado = false;
 
-    log_info(logger, "Inicializando servidor multihilo en puerto %d", puerto);
+    log_info(logger, "Inicializando servidor multihilo en puerto %s", cfg->puerto);
 
     if (pthread_create(&srv->hilo_aceptador, NULL, hilo_aceptador, srv) != 0) {
         log_error(logger, "No se pudo crear el hilo aceptador");

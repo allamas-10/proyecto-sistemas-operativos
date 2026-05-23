@@ -34,18 +34,15 @@ t_pcb *km_crear_contexto_ejecucion_proceso(uint32_t pid, const char *ruta_absolu
 void km_destruir_contexto_proceso(t_pcb *pcb) { free(pcb); }
 
 t_pcb *km_procesar_solicitud_crear_contexto_desde_scheduler(uint32_t pid, const char *ruta_relativa_instrucciones,
-                                                            t_config *cfg, t_log *logger) {
+                                                            configKernelMemory *cfg, t_log *logger) {
     if (cfg == NULL || ruta_relativa_instrucciones == NULL) {
         log_error(logger, "Solicitud crear contexto: argumentos inválidos");
         return NULL;
     }
 
-    const char *base = config_get_string_value(cfg, "PATH_BASE_INSTRUCCIONES");
+    const char *base = cfg->scriptsBasepath;
     if (base == NULL || base[0] == '\0') {
-        base = config_get_string_value(cfg, "SCRIPTS_BASEPATH");
-    }
-    if (base == NULL || base[0] == '\0') {
-        log_error(logger, "Falta PATH_BASE_INSTRUCCIONES o SCRIPTS_BASEPATH en la configuración de Kernel Memory");
+        log_error(logger, "Falta SCRIPTS_BASEPATH en la configuración de Kernel Memory");
         return NULL;
     }
 
