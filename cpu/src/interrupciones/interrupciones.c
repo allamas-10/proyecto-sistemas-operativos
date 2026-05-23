@@ -22,7 +22,7 @@ void* escuchar_scheduler(void* args)
     switch(cod_op)
         {
         
-        case OP_PCB:
+        case OP_PROCESO:
         {
         uint32_t size;
         recv(temp_args->fd_scheduler, &size, sizeof(uint32_t), MSG_WAITALL);

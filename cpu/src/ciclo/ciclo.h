@@ -43,9 +43,9 @@ typedef enum {
 
 
 
-char*        fetch(t_pcb* pcb, int fd_memory); 
-t_instruccion decode(char* linea);
-t_resultado_execute execute(t_instruccion inst, t_pcb* pcb);
-void         check_interrupt(t_pcb* pcb, int fd_scheduler);
-
+char*               fetch(uint32_t pid, t_registros* regs, int fd_memory);
+t_instruccion       decode(char* linea);
+t_resultado_execute execute(t_instruccion inst, t_registros* regs);
+int                 check_interrupt(int fd_scheduler);
+void                ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_scheduler);
 #endif
