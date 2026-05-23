@@ -221,7 +221,6 @@ void ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_sc
         // Execute
         t_resultado_execute resultado = execute(inst, regs);
 
-        printf("EL RESULTADO ES %d\n", regs->AX);
         // Liberar params (strdup en decode)
         for (int i = 0; i < inst.num_params; i++) {
             free(inst.params[i]);
