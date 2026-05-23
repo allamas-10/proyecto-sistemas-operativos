@@ -62,15 +62,6 @@ int main(int argc, char* argv[]) {
     }
 
     log_info(log_sc, "## Conectado a Kernel Memory\n");
-    char* path_proceso_inicial = argv[2];
-    crear_proceso_inicial(path_proceso_inicial, fd_kernelmemory, log_sc);
-
-    kernel_memory_args kernelmemory_args;
-    kernelmemory_args.log_sc = log_sc;
-    kernelmemory_args.socket = fd_kernelmemory;
-    pthread_t thread_mem;
-    pthread_create(&thread_mem, NULL, hilo_escucha_memoria, &kernelmemory_args);
-    pthread_detach(thread_mem);
 
     
     char* port_escucha = config_get_string_value(config_sc, "PORT");
@@ -92,6 +83,16 @@ int main(int argc, char* argv[]) {
 
     iniciar_planificador();
     log_info(log_sc, "PLanificador inicializado correctamente");
+    
+    char* path_proceso_inicial = argv[2];
+    crear_proceso_inicial(path_proceso_inicial, fd_kernelmemory, log_sc);
+
+    kernel_memory_args kernelmemory_args;
+    kernelmemory_args.log_sc = log_sc;
+    kernelmemory_args.socket = fd_kernelmemory;
+    pthread_t thread_mem;
+    pthread_create(&thread_mem, NULL, hilo_escucha_memoria, &kernelmemory_args);
+    pthread_detach(thread_mem);
 
     pthread_t thread_largo_plazo;
     pthread_create(&thread_largo_plazo, NULL, hilo_largo_plazo, log_sc);

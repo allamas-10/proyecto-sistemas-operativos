@@ -33,10 +33,11 @@ typedef enum{
     OP_CREAR_CONTEXTO_PROCESO,
     /** Kernel Memory → Kernel Scheduler: variación de memoria por memory stick (`int32_t` en wire). */
     OP_NOTIF_MEMORIA,
+    OP_NOTIF_CONTEXTO_CREADO,
     // Kernel Memory -> Kernel Scheduler: si hay corrupcion de memoria
     OP_NOTIF_BSOD,
     //CPU -> Kernel_Scheduler: creacion de nuevo proceso
-    OP_INIT_PROC
+    OP_INIT_PROC,
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */

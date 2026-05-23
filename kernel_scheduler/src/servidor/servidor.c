@@ -172,7 +172,7 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
             log_warning(logger, "Proceso desconocido");
             break;
         }
-
+        
         t_cpu* cpu_liberada = malloc(sizeof(t_cpu));
         cpu_liberada->id = cpu_id;
         cpu_liberada->socket = socket;

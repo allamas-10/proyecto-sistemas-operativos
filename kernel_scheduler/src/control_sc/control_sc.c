@@ -340,6 +340,7 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
     switch (motivo)
     {
     case OP_PROCESO_EXIT:
+        log_info(logger, "## (%d) - Solicitó syscall: EXIT", pcb->pid);
         buffer_destroy(buffer);
         pcb->estado = EXIT;
         pthread_mutex_lock(&mutex_EXIT);
@@ -369,16 +370,19 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         //Desarrollar la funcion
         log_info(logger, "## (%d) Pasa del estado EXEC a BLOCK (Pedido de IO)", pcb->pid);
         if(motivo == OP_SLEEP){
+            log_info(logger, "## (%d) - Solicitó syscall: SLEEP", pcb->pid);
             uint32_t tiempo = buffer_read_uint32(buffer);
             bloquear_proceso_en_interfaz(pcb, tiempo, 0, 0, IO_SLEEP, logger);
 
         }
         else if(motivo == OP_STDIN){
+            log_info(logger, "## (%d) - Solicitó syscall: STDIN", pcb->pid);
             uint32_t tam = buffer_read_uint32(buffer);
             uint32_t dir = buffer_read_uint32(buffer);
             bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDIN, logger);
         }
         else{
+            log_info(logger, "## (%d) - Solicitó syscall: STDOUT", pcb->pid);
             uint32_t dir = buffer_read_uint32(buffer);
             uint32_t tam = buffer_read_uint32(buffer);
             bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDOUT, logger);
@@ -477,7 +481,9 @@ void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* petici
 void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log* logger){
 
     t_kernel_mutex* mutex = buscar_mutex_por_nombre(nombre);
+
     if(operacion == OP_MUTEX_CREATE){
+        log_info(logger, "## (%d) - Solicitó syscall: MUTEX_CREATE", pcb->pid);
 
         if(mutex == NULL){
             t_kernel_mutex* nuevo_mutex = malloc(sizeof(t_kernel_mutex));
@@ -507,6 +513,7 @@ void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log*
     
     pthread_mutex_lock(&mutex->mutex_instancia);
     if(operacion == OP_MUTEX_LOCK){
+        log_info(logger, "## (%d) - Solicitó syscall: MUTEX_LOCK", pcb->pid);
         if(mutex->tomado == 0){
             mutex->tomado = 1;
             mutex->duenio = pcb;
@@ -521,6 +528,7 @@ void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log*
         }
     }
     else if(operacion == OP_MUTEX_UNLOCK){
+        log_info(logger, "## (%d) - Solicitó syscall: MUTEX_UNLOCK", pcb->pid);
         log_info(logger, "## (%d) Libera el Mutex %s", pcb->pid, mutex->nombre);
 
         if(!list_is_empty(mutex->bloqueados)){
@@ -577,7 +585,6 @@ void meter_en_ready(t_pcb* pcb, t_log* logger){
     list_add(cola_READY, pcb);
     pthread_mutex_unlock(&mutex_READY);
     sem_post(&sem_procesos_ready);
-    free(estado_anterior);
     
     return;
 }

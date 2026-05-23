@@ -46,6 +46,18 @@ void* hilo_escucha_memoria(void* args){
 
             log_info(logger, "Memoria disponible: %d", (int32_t) tam_memoria);
             break;
+        case OP_NOTIF_CONTEXTO_CREADO:
+            recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
+
+            t_buffer* buffer_contexto = buffer_create(size);
+            recv(fd_memory, buffer_contexto->stream, size, MSG_WAITALL);
+            uint32_t pid_confirmado = buffer_read_uint32(buffer_contexto);
+
+            buffer_destroy(buffer_contexto);
+
+            log_info(logger, "Memoria confirmó la creación del contexto para el PID: %d", pid_confirmado);
+
+            break;
         default:
             log_warning(logger, "Mensaje desconocido de memoria\n");
             break;
