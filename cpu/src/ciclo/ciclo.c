@@ -48,7 +48,7 @@ t_instruccion decode(char* linea)
     else if (strcmp(token, "STDOUT")       == 0) inst.tipo = STDOUT;
     else if (strcmp(token, "STDIN")        == 0) inst.tipo = STDIN;
     else if (strcmp(token, "INIT_PROC")    == 0) inst.tipo = INIT_PROC;
-    else if (strcmp(token, "EXIT")         == 0) inst.tipo = INST_EXIT;
+    else if (strcmp(token, "EXIT")         == 0) inst.tipo = EXIT;
  
     // Avanzar al primer parámetro real (saltear el nombre de la instrucción)
     token = strtok(NULL, " ");
@@ -220,7 +220,8 @@ void ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_sc
  
         // Execute
         t_resultado_execute resultado = execute(inst, regs);
- 
+
+        printf("EL RESULTADO ES %d\n", regs->AX);
         // Liberar params (strdup en decode)
         for (int i = 0; i < inst.num_params; i++) {
             free(inst.params[i]);
@@ -241,9 +242,15 @@ void ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_sc
             buffer_destroy(buf);
             break;
         }
- 
+
         // Manejar syscalls y exit
         if (resultado == SYSCALL || resultado == ERROR) {
+            if(inst.tipo == EXIT){
+                t_buffer* buffer = buffer_create(sizeof(uint32_t));
+                buffer_add_uint32(buffer, pid);
+                enviar_paquete(fd_scheduler, OP_PROCESO_EXIT, buffer);
+                buffer_destroy(buffer);
+            }
             break;
         }
     }

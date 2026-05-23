@@ -209,12 +209,12 @@ void* hilo_corto_plazo(void* args){
         
         t_cpu* cpu_libre = obtener_cpu_libre();
         registrar_ejecucion(cpu_libre, pcb_a_ejecutar);
-        free(cpu_libre);
-
+        
         t_buffer* buffer = buffer_create(sizeof(uint32_t));
         buffer_add_uint32(buffer, pcb_a_ejecutar->pid);
         enviar_paquete(cpu_libre->socket, OP_PROCESO, buffer);
         buffer_destroy(buffer);
+        free(cpu_libre);
 
         if(strcmp(algoritmo, "RR") == 0){
             iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, valor_quantum, temp_args->log_sc);

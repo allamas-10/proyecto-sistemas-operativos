@@ -24,7 +24,7 @@ typedef enum {
     STDOUT,
     STDIN,
     INIT_PROC,
-    INST_EXIT, 
+    EXIT
 } t_tipo_instruccion; //acordarse de ver porque EXIT puede entrar en conflicto
 
 typedef struct {

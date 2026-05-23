@@ -57,16 +57,16 @@ void atender_cliente(void* args){
     {
     case OP_CPU:
 
-        recv(socket_cliente, &cpu_id, sizeof(uint32_t), MSG_WAITALL);
         send(socket_cliente, &resultOk, sizeof(int32_t), 0);
+        recv(socket_cliente, &cpu_id, sizeof(uint32_t), MSG_WAITALL);
         t_cpu* nueva_cpu = malloc(sizeof(t_cpu));
         nueva_cpu->id = cpu_id;
         nueva_cpu->socket = socket_cliente;
-        sem_post(&sem_cpus_libres);
 
         pthread_mutex_lock(&mutex_lista_cpus);
         list_add(lista_cpus, nueva_cpu);
         pthread_mutex_unlock(&mutex_lista_cpus);
+        sem_post(&sem_cpus_libres);
 
         gestionar_cpu(socket_cliente, cpu_id, socket_memory, logger, config, cod_op);
         break;

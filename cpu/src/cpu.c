@@ -35,6 +35,9 @@ int main(int argc, char *argv[]) {
     int fd_scheduler = conectar_a_modulo("SCHEDULER");
     enviar_handshake_cpu(fd_scheduler, cpu_id);
 
+    uint32_t id_numerico = (uint32_t) atoi(cpu_id);
+    send(fd_scheduler, &id_numerico, sizeof(uint32_t), 0);
+
     int fd_memory = conectar_a_modulo("MEMORY");
     enviar_handshake_cpu(fd_memory, cpu_id);
 
@@ -54,11 +57,12 @@ int main(int argc, char *argv[]) {
         }
 
         // Recibir PID
-        uint32_t pid;
-        if (recibir_uint32(fd_scheduler, &pid) != 0) {
-            log_error(logger, "Error al recibir PID del Scheduler");
-            break;
-        }
+        uint32_t size;
+        recv(fd_scheduler, &size, sizeof(uint32_t), MSG_WAITALL);
+        t_buffer* buffer = buffer_create(size);
+        recv(fd_scheduler, buffer->stream, size, MSG_WAITALL);
+        uint32_t pid = buffer_read_uint32(buffer);
+        buffer_destroy(buffer);
 
         log_info(logger, "## CPU %s recibió PID %u para ejecutar", cpu_id, pid);
 

@@ -34,6 +34,14 @@ extern sem_t sem_procesos_ready;
 extern sem_t sem_cpus_libres;
 extern sem_t sem_procesos_exit;
 
+typedef enum { NEW, READY, EXEC, BLOCK, EXIT, SUSP_READY, SUSP_BLOCK } t_estado;
+
+typedef struct{
+    uint32_t pid;
+    t_estado estado;
+    uint32_t prioridad;
+} t_pcb;
+
 extern t_pcb* pcb_en_exe;
 extern pthread_mutex_t mutex_EXEC;
 

@@ -13,15 +13,8 @@ typedef struct {
   uint32_t EAX, EBX, ECX, EDX, SI, DI;
 } t_registros;
 
-typedef enum { NEW, READY, EXEC, BLOCK, EXIT, SUSP_READY, SUSP_BLOCK } t_estado;
-
 typedef enum { IO_SLEEP, IO_STDIN, IO_STDOUT } io_tipo;
 
-typedef struct{
-    uint32_t pid;
-    t_estado estado;
-    uint32_t prioridad;
-} t_pcb;
 
 /**
  * Contexto de ejecución en Kernel Memory: registros (incluye PC) e
