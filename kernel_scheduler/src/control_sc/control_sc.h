@@ -4,6 +4,7 @@
 
 #include <utils/protocolos.h>
 #include <utils/hello.h>
+#include <comunicacion_memoria/comunicacion_memoria.h>
 #include <commons/config.h>
 #include <commons/log.h>
 #include <stdint.h>
@@ -71,9 +72,18 @@ typedef struct{
     pthread_mutex_t mutex_cola;
 } t_interfaz_io;
 
+typedef struct{
+    t_pcb* pcb;
+    uint32_t tiempo;
+    uint32_t tam;
+} t_peticion_io;
+
 bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc);
 void finalizar_sc(t_config** config_sc, t_log** log_sc, int fd_escucha, int fd_kernelmemory);
+t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger);
 void iniciar_planificador();
+void crear_proceso_inicial(char* path_inicial, int fd_kernelmemory, t_log* logger);
+void manejar_creacion_proceso_syscall(char* path, uint32_t prioridad, int socket_memory, t_log* logger);
 
 void* hilo_largo_plazo(void* args);
 void* hilo_corto_plazo(void* args);
@@ -89,7 +99,7 @@ bool existe_en_lista(int socket, uint32_t pid);
 void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer* buffer);
 void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger);
 t_interfaz_io* buscar_interfaz_por_tipo(io_tipo tipo_buscado);
-void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, uint32_t pid, uint32_t tiempo, uint32_t tam);
+void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* peticion);
 
 void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log* logger);
 char* estado_a_string(t_estado estado);

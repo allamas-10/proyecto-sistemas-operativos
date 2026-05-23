@@ -110,6 +110,26 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         return;
         }
 
+        uint32_t size;
+
+        recv(socket, &size, sizeof(uint32_t), MSG_WAITALL);
+        t_buffer* buffer = buffer_create(size);
+        recv(socket, buffer->stream, size, MSG_WAITALL);
+
+        uint32_t pid = buffer_read_uint32(buffer);
+
+        t_pcb* pcb_actual = obtener_pcb_ejecucion(socket);
+
+        if(pcb_actual == NULL){
+            log_error(logger, "Error: La CPU devolvió un pid pero no lo teníamos registrado en EXEC");
+            continue;
+        }
+        else if(pcb_actual->pid != pid){
+            log_error(logger, "Desincronización: Esperábamos PID %d pero la CPU devolvió %d", pcb_actual->pid, pid);
+        }
+
+        borrar_ejecucion(socket, pcb_actual->pid);
+
         switch (cod_op)
         {
         case OP_PROCESO_INTERRUPTED:
@@ -118,34 +138,8 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         case OP_STDIN:
         case OP_STDOUT:
         {
-            t_pcb* pcb_actualizado;
-            t_buffer* buffer = NULL;
-            if(cod_op == OP_PROCESO_EXIT || cod_op == OP_PROCESO_INTERRUPTED){
-                pcb_actualizado = recibir_pcb(socket);
-            }
-            else{
-                uint32_t size;
-                recv(socket, &size, sizeof(uint32_t), MSG_WAITALL);
-                buffer = buffer_create(size);
-                recv(socket, buffer->stream, size, MSG_WAITALL);
 
-                pcb_actualizado = pcb_deserializar(buffer);
-            }
-            
-            t_pcb* pcb_viejo = obtener_pcb_ejecucion(socket);
-
-            //Aca borramos la ejecucion de la lista pero existe el pcb
-            borrar_ejecucion(socket, pcb_actualizado->pid);
-            //Aca borramos el pcb que quedo viejo y dejamos el nuevo
-            free(pcb_viejo);
-
-            manejar_retorno_proceso(pcb_actualizado, cod_op, logger, buffer);
-            
-            pthread_mutex_lock(&mutex_lista_cpus);
-            list_add(lista_cpus, (void*)(intptr_t)socket);
-            pthread_mutex_unlock(&mutex_lista_cpus);
-
-            sem_post(&sem_cpus_libres);
+            manejar_retorno_proceso(pcb_actual, cod_op, logger, buffer);
 
             break;
         }
@@ -153,27 +147,24 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         case OP_MUTEX_LOCK:
         case OP_MUTEX_UNLOCK:
         {
-            uint32_t size;
-            recv(socket, &size, sizeof(uint32_t), MSG_WAITALL);
-            t_buffer* buffer = buffer_create(size);
-            recv(socket, buffer->stream, size, MSG_WAITALL);
-
-            t_pcb* pcb_actualizado = pcb_deserializar(buffer);
 
             char* nombre_recurso = buffer_read_string(buffer);
 
-            t_pcb* pcb_viejo = obtener_pcb_ejecucion(socket);
-            borrar_ejecucion(socket, pcb_viejo->pid);
-            free(pcb_viejo);
-
-            manejar_protocolo_mutex(pcb_actualizado, cod_op, nombre_recurso, logger);
+            manejar_protocolo_mutex(pcb_actual, cod_op, nombre_recurso, logger);
             free(nombre_recurso);
             buffer_destroy(buffer);
+            break;
+        }
+        case OP_INIT_PROC:
+        {
+            char* path = buffer_read_string(buffer);
+            uint32_t prioridad_nueva = buffer_read_uint32(buffer);
 
-            pthread_mutex_lock(&mutex_lista_cpus);
-            list_add(lista_cpus, (void*)(intptr_t) socket);
-            pthread_mutex_unlock(&mutex_lista_cpus);
-            sem_post(&sem_cpus_libres);
+            manejar_creacion_proceso_syscall(path, prioridad_nueva, socket_memory, logger);
+            free(path);
+
+            log_info(logger, "## (%d) Solicitó syscall: INIT_PROC", pcb_actual->pid);
+            meter_en_ready(pcb_actual, logger);
 
             break;
         }
@@ -181,6 +172,16 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
             log_warning(logger, "Proceso desconocido");
             break;
         }
+
+        t_cpu* cpu_liberada = malloc(sizeof(t_cpu));
+        cpu_liberada->id = cpu_id;
+        cpu_liberada->socket = socket;
+
+        pthread_mutex_lock(&mutex_lista_cpus);
+        list_add(lista_cpus, cpu_liberada);
+        pthread_mutex_unlock(&mutex_lista_cpus);
+
+        sem_post(&sem_cpus_libres);
 
     }
     return;
@@ -212,27 +213,35 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
     while(seguir_corriendo){
 
         if(recv(socket, &cod_op, sizeof(cod_op), MSG_WAITALL) <= 0){
-        log_warning(logger, "Interfaz de IO (socket %d) desconectada", socket);
-        break;
+            log_warning(logger, "Interfaz de IO (socket %d) desconectada", socket);
+            break;
         }
 
         if(cod_op == OP_FIN){
             pthread_mutex_lock(&interfaz->mutex_cola);
-            t_pcb* pcb_desbloqueado = list_remove(interfaz->procesos_bloqueados, 0);
+            t_peticion_io* peticion_terminada = list_remove(interfaz->procesos_bloqueados, 0);
             pthread_mutex_unlock(&interfaz->mutex_cola);
 
-            if(pcb_desbloqueado != NULL){
-                log_info(logger, "# (%d) finalizo IO y pasa a READY", pcb_desbloqueado->pid);
-
-                pcb_desbloqueado->estado = READY;
-
-                pthread_mutex_lock(&mutex_READY);
-                list_add(cola_READY, pcb_desbloqueado);
-                pthread_mutex_unlock(&mutex_READY);
-                sem_post(&sem_procesos_ready);
+            if(peticion_terminada != NULL){
+                log_info(logger, "## (%d) finalizó IO y pasa a READY", peticion_terminada->pcb->pid);
+                meter_en_ready(peticion_terminada->pcb, logger);
+            }
+            free(peticion_terminada);
+            
+            if(!list_is_empty(interfaz->procesos_bloqueados)){
+                t_peticion_io* siguiente_peticion = list_get(interfaz->procesos_bloqueados, 0);
+                enviar_peticion_a_io_externo(interfaz, siguiente_peticion);
             }
         }
     }
+    pthread_mutex_lock(&mutex_lista_interfaces);
+    bool _es_la_interfaz(void* i){ return ((t_interfaz_io*)i)->socket == socket;}
+    list_remove_by_condition(lista_interfaces_conectadas, _es_la_interfaz);
+    pthread_mutex_unlock(&mutex_lista_interfaces);
+
+    list_destroy(interfaz->procesos_bloqueados);
+    pthread_mutex_destroy(&interfaz->mutex_cola);
+    free(interfaz);
 
     close(socket);
 }

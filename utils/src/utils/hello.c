@@ -226,35 +226,3 @@ void enviar_paquete(int socket_destino, op_code cod_op, t_buffer* buffer){
   return;
 }
 
-void enviar_pcb(int fd, t_pcb* pcb, op_code cod_op){
-
-
-  t_buffer* buffer = buffer_create(sizeof(t_pcb));
-  pcb_serializar(pcb, buffer);
-
-  enviar_paquete(fd, cod_op, buffer);
-
-  buffer_destroy(buffer);
-  return;
-}
-
-t_pcb* recibir_pcb(int fd){
-
-  uint32_t size;
-  if(recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0){
-    return NULL;
-  }
-  t_buffer* buffer = buffer_create(size);
-
-  if (recibir_todo(fd, buffer->stream, size) != 0) {
-    buffer_destroy(buffer);
-    return NULL;
-  }
-
-  t_pcb* pcb = pcb_deserializar(buffer);
-  buffer_destroy(buffer);
-
-  return pcb;
-}
-
-

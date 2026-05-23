@@ -16,7 +16,7 @@ typedef enum{
     OP_SCH,
     OP_STICK,
     OP_SWAP,
-    OP_PCB,
+    OP_PROCESO,
     OP_INTERRUPT,
     OP_PROCESO_INTERRUPTED,
     OP_PROCESO_EXIT,
@@ -34,7 +34,9 @@ typedef enum{
     /** Kernel Memory → Kernel Scheduler: variación de memoria por memory stick (`int32_t` en wire). */
     OP_NOTIF_MEMORIA,
     // Kernel Memory -> Kernel Scheduler: si hay corrupcion de memoria
-    OP_NOTIF_BSOD
+    OP_NOTIF_BSOD,
+    //CPU -> Kernel_Scheduler: creacion de nuevo proceso
+    OP_INIT_PROC
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */
@@ -44,8 +46,6 @@ void saludar(char* quien);
 int iniciar_servidor(char* puerto);
 int crear_conexion(char* ip, char* puerto);
 void enviar_paquete(int socket_destino, op_code cod_op, t_buffer* buffer);
-void enviar_pcb(int fd, t_pcb* pcb, op_code cod_op);
-t_pcb* recibir_pcb(int fd);
 
 /** Envía solo el código de operación (tamaño `sizeof(op_code)`), sin esperar ack. */
 int enviar_cod_op(int fd, op_code op);
