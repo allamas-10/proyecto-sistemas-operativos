@@ -202,51 +202,49 @@ int crear_conexion(char *ip, char *puerto) {
   return fd_conexion;
 }
 
-void enviar_pcb(int fd, t_pcb* pcb, op_code cod_op){
-
-  t_paquete* paquete = malloc(sizeof(t_paquete));
-
-  t_buffer* buffer = buffer_create(sizeof(t_pcb));
-  pcb_serializar(pcb, buffer);
-  paquete->buffer = buffer;
-  paquete->cod_op = cod_op;
+void enviar_paquete(int socket_destino, op_code cod_op, t_buffer* buffer){
   
-  void* a_enviar = malloc(buffer->size + sizeof(uint8_t) + sizeof(uint32_t));
+  uint32_t payload_size = (buffer != NULL) ? buffer->size : 0;
+  uint32_t total_size = sizeof(op_code) + sizeof(uint32_t) + payload_size;
+
+  void* a_enviar = malloc(total_size);
   int offset = 0;
 
-  memcpy(a_enviar + offset, &(paquete->cod_op), sizeof(uint8_t));
-  offset += sizeof(uint8_t);
+  memcpy(a_enviar + offset, &cod_op, sizeof(op_code));
+  offset += sizeof(op_code);
 
-  memcpy(a_enviar + offset, &(paquete->buffer->size), sizeof(uint32_t));
+  memcpy(a_enviar + offset, &(buffer->size), sizeof(uint32_t));
   offset += sizeof(uint32_t);
 
-  memcpy(a_enviar + offset, paquete->buffer->stream, paquete->buffer->size);
+  if(payload_size > 0){
+    memcpy(a_enviar + offset, buffer->stream, payload_size);
 
-  send(fd, a_enviar, buffer->size + sizeof(uint8_t) + sizeof(uint32_t), 0);
-
+  }
+  send(socket_destino, a_enviar, total_size, 0);
   free(a_enviar);
-  buffer_destroy(paquete->buffer);
-  free(paquete);
+
   return;
 }
 
-t_pcb* recibir_pcb(int fd){
+int enviar_respuesta_fetch_instruccion(int fd, const char *linea) {
+  const char *texto = linea != NULL ? linea : "";
+  uint32_t str_len = (uint32_t)(strlen(texto) + 1);
 
-  uint32_t size;
-  if(recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0){
-    return NULL;
+  t_buffer *buffer = buffer_create(sizeof(uint32_t) + str_len);
+  if (buffer == NULL) {
+    return -1;
   }
-  t_buffer* buffer = buffer_create(size);
+  buffer_add_string(buffer, str_len, (char *)texto);
 
-  if (recibir_todo(fd, buffer->stream, size) != 0) {
+  if (enviar_uint32(fd, buffer->size) != 0) {
     buffer_destroy(buffer);
-    return NULL;
+    return -1;
   }
-
-  t_pcb* pcb = pcb_deserializar(buffer);
+  if (enviar_todo(fd, buffer->stream, buffer->size) != 0) {
+    buffer_destroy(buffer);
+    return -1;
+  }
   buffer_destroy(buffer);
-
-  return pcb;
+  return 0;
 }
-
 

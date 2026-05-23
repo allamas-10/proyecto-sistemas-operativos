@@ -23,7 +23,7 @@ typedef struct{
 
 void sc_servidor_espera(int fd_escucha, int fd_Kernelmemory, t_log* log_sc, t_config* config_sc);
 void atender_cliente(void* args);
-void gestionar_cpu(int socket, int socket_memory, t_log* logger, t_config* config, op_code cod_op);
+void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_config* config, op_code cod_op);
 void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op);
 void capturar_sigint(int señal);
 

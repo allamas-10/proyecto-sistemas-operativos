@@ -5,6 +5,7 @@ t_list* cola_EXIT;
 t_list* lista_cpus;
 t_list* lista_ejecuciones;
 t_list* lista_interfaces_conectadas;
+t_list* lista_global_mutex;
 
 pthread_mutex_t mutex_NEW;
 pthread_mutex_t mutex_READY;
@@ -12,14 +13,18 @@ pthread_mutex_t mutex_EXIT;
 pthread_mutex_t mutex_lista_cpus;
 pthread_mutex_t mutex_ejecuciones;
 pthread_mutex_t mutex_lista_interfaces;
+pthread_mutex_t mutex_lista_global_mutex;
+pthread_mutex_t mutex_pid;
 
 sem_t sem_procesos_new;
 sem_t sem_procesos_ready;
 sem_t sem_cpus_libres;
+sem_t sem_procesos_exit;
 
 t_pcb* pcb_en_exe = NULL;
 pthread_mutex_t mutex_EXEC;
 
+uint32_t pid_global = 1;
 
 bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc){
 
@@ -54,6 +59,17 @@ bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc){
     return true;
 }
 
+t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
+
+  t_pcb* pcb = malloc(sizeof(t_pcb));
+  pcb->pid = pid;
+  pcb->prioridad = prioridad;
+  pcb->estado = NEW;
+
+  log_info(logger, "## (%d) Se crea el proceso en Estado: NEW", pcb->pid);
+  return pcb;
+}
+
 void finalizar_sc(t_config** config_sc, t_log** log_sc, int fd_escucha, int fd_kernelmemory){
 
     close(fd_kernelmemory);
@@ -73,6 +89,7 @@ void iniciar_planificador(){
     lista_cpus = list_create();
     lista_ejecuciones = list_create();
     lista_interfaces_conectadas = list_create();
+    lista_global_mutex = list_create();
 
     //Se inician los mutex
     pthread_mutex_init(&mutex_NEW, NULL);
@@ -82,13 +99,72 @@ void iniciar_planificador(){
     pthread_mutex_init(&mutex_lista_cpus, NULL);
     pthread_mutex_init(&mutex_ejecuciones, NULL);
     pthread_mutex_init(&mutex_lista_interfaces, NULL);
+    pthread_mutex_init(&mutex_lista_global_mutex, NULL);
+    pthread_mutex_init(&mutex_pid, NULL);
 
     //Se inician los semaforos
     sem_init(&sem_procesos_new, 0, 0);
     sem_init(&sem_procesos_ready, 0, 0);
     sem_init(&sem_cpus_libres, 0, 0);
+    sem_init(&sem_procesos_exit, 0, 0);
+
 
     return;
+}
+
+void crear_proceso_inicial(char* path_inicial, int fd_kernelmemory, t_log* logger){
+
+    t_pcb* pcb_inicial = crear_pcb(0, 0, logger);
+
+    notificar_creacion_a_memoria(fd_kernelmemory, 0, path_inicial);
+
+    pthread_mutex_lock(&mutex_NEW);
+    list_add(cola_NEW, pcb_inicial);
+    pthread_mutex_unlock(&mutex_NEW);
+
+    sem_post(&sem_procesos_new);
+    return;
+}
+
+void manejar_creacion_proceso_syscall(char* path, uint32_t prioridad, int socket_memory, t_log* logger){
+
+    pthread_mutex_lock(&mutex_pid);
+    uint32_t nuevo_pid = pid_global++;
+    pthread_mutex_unlock(&mutex_pid);
+
+    t_pcb* nuevo_pcb = crear_pcb(nuevo_pid, prioridad, logger);
+    notificar_creacion_a_memoria(socket_memory, nuevo_pid, path);
+
+    pthread_mutex_lock(&mutex_NEW);
+    list_add(cola_NEW, nuevo_pcb);
+    pthread_mutex_unlock(&mutex_NEW);
+
+    sem_post(&sem_procesos_ready);
+
+    return;
+}
+
+void* hilo_finalizador(void* args){
+    int socket_memory = (int)(intptr_t) args;
+    while(1){
+
+        sem_wait(&sem_procesos_exit);
+
+        pthread_mutex_lock(&mutex_EXIT);
+        t_pcb* pcb = list_remove(cola_EXIT, 0);
+        pthread_mutex_unlock(&mutex_EXIT);
+
+        op_code op = OP_FINALIZACION_PROCESO;
+
+        t_buffer* buffer = buffer_create(sizeof(uint32_t));
+        buffer_add_uint32(buffer, pcb->pid);
+
+        enviar_paquete(socket_memory, op, buffer);
+
+        buffer_destroy(buffer);
+        free(pcb);
+    }
+    return NULL;
 }
 
 void* hilo_largo_plazo(void* args){
@@ -103,16 +179,7 @@ void* hilo_largo_plazo(void* args){
         pthread_mutex_unlock(&mutex_NEW);
 
         //Pasamos el pcb de NEW->READY
-        pcb->estado = READY;
-
-        pthread_mutex_lock(&mutex_READY);
-        list_add(cola_READY, pcb);
-        pthread_mutex_unlock(&mutex_READY);
-
-        log_info(logger, "## (%d) Pasa del estado NEW al estado READY", pcb->pid);
-
-        //Avisamos que hay procesos en ready
-        sem_post(&sem_procesos_ready);
+        meter_en_ready(pcb, logger);
     }
 
     return NULL;
@@ -122,6 +189,12 @@ void* hilo_corto_plazo(void* args){
 
     corto_plazo_args* temp_args = (corto_plazo_args*) args;
     char* algoritmo = config_get_string_value(temp_args->config_sc, "PLANIFICATION_ALGORITHM");
+    int valor_quantum = 0;
+
+    if(strcmp(algoritmo, "RR") == 0){
+        valor_quantum = config_get_int_value(temp_args->config_sc, "RR_QUANTUM");
+    }
+
     while(1){
     
         sem_wait(&sem_procesos_ready);
@@ -132,16 +205,19 @@ void* hilo_corto_plazo(void* args){
 
         pcb_a_ejecutar->estado = EXEC;
 
-        log_info(temp_args->log_sc, "## (%d) Pasa del estado READY a EXEC", pcb_a_ejecutar->pid);
+        log_info(temp_args->log_sc, "## (%d) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
         
-        int fd_cpu = obtener_cpu_libre();
-        registrar_ejecucion(fd_cpu, pcb_a_ejecutar);
+        t_cpu* cpu_libre = obtener_cpu_libre();
+        registrar_ejecucion(cpu_libre, pcb_a_ejecutar);
+        free(cpu_libre);
 
-        enviar_pcb(fd_cpu, pcb_a_ejecutar, OP_PCB);
+        t_buffer* buffer = buffer_create(sizeof(uint32_t));
+        buffer_add_uint32(buffer, pcb_a_ejecutar->pid);
+        enviar_paquete(cpu_libre->socket, OP_PROCESO, buffer);
+        buffer_destroy(buffer);
 
         if(strcmp(algoritmo, "RR") == 0){
-            int valor_quantum = config_get_int_value(temp_args->config_sc, "RR_QUANTUM");
-            iniciar_hilo_quantum(pcb_a_ejecutar, fd_cpu, valor_quantum, temp_args->log_sc);
+            iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, valor_quantum, temp_args->log_sc);
         }
     }
 
@@ -177,13 +253,13 @@ void* hilo_timer_quantum(void* args){
     return NULL;
 }
 
-int obtener_cpu_libre(){
+t_cpu* obtener_cpu_libre(){
 
     pthread_mutex_lock(&mutex_lista_cpus);
-    void* p = list_remove(lista_cpus, 0);
+    t_cpu* p = list_remove(lista_cpus, 0);
     pthread_mutex_unlock(&mutex_lista_cpus);
 
-    return (int)(intptr_t)p;
+    return (t_cpu*)p;
 }
 
 void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc){
@@ -200,10 +276,11 @@ void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_lo
     return;
 }
 
-void registrar_ejecucion(int socket, t_pcb* pcb){
+void registrar_ejecucion(t_cpu* cpu, t_pcb* pcb){
 
     t_ejecucion* ejec = malloc(sizeof(t_ejecucion));
-    ejec->socket_cpu = socket;
+    ejec->socket_cpu = cpu->socket;
+    ejec->cpu_id = cpu->id;
     ejec->pcb = pcb;
     pthread_mutex_lock(&mutex_ejecuciones);
     list_add(lista_ejecuciones, ejec);
@@ -263,11 +340,13 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
     switch (motivo)
     {
     case OP_PROCESO_EXIT:
+        log_info(logger, "## (%d) - Solicitó syscall: EXIT", pcb->pid);
         buffer_destroy(buffer);
         pcb->estado = EXIT;
         pthread_mutex_lock(&mutex_EXIT);
         list_add(cola_EXIT, pcb);
         pthread_mutex_unlock(&mutex_EXIT);
+        sem_post(&sem_procesos_exit);
 
         log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", pcb->pid);
         break;
@@ -291,20 +370,25 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         //Desarrollar la funcion
         log_info(logger, "## (%d) Pasa del estado EXEC a BLOCK (Pedido de IO)", pcb->pid);
         if(motivo == OP_SLEEP){
+            log_info(logger, "## (%d) - Solicitó syscall: SLEEP", pcb->pid);
             uint32_t tiempo = buffer_read_uint32(buffer);
             bloquear_proceso_en_interfaz(pcb, tiempo, 0, 0, IO_SLEEP, logger);
 
         }
         else if(motivo == OP_STDIN){
+            log_info(logger, "## (%d) - Solicitó syscall: STDIN", pcb->pid);
             uint32_t tam = buffer_read_uint32(buffer);
             uint32_t dir = buffer_read_uint32(buffer);
             bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDIN, logger);
         }
         else{
+            log_info(logger, "## (%d) - Solicitó syscall: STDOUT", pcb->pid);
             uint32_t dir = buffer_read_uint32(buffer);
             uint32_t tam = buffer_read_uint32(buffer);
             bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDOUT, logger);
         }
+        
+        buffer_destroy(buffer);
 
         break;
     }
@@ -324,55 +408,196 @@ void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uin
         log_error(logger, "## Error: No hay ninguna interfaz de tipo %d conectada", tipo_buscado);
         return;
     }
+    t_peticion_io* nueva_peticion = malloc(sizeof(t_peticion_io));
+    nueva_peticion->pcb = pcb;
+    nueva_peticion->tam = tam;
+    nueva_peticion->tiempo = tiempo;
+
     pthread_mutex_lock(&interfaz->mutex_cola);
-    list_add(interfaz->procesos_bloqueados, pcb);
+    list_add(interfaz->procesos_bloqueados, nueva_peticion);
+    int cantidad_esperando = list_size(interfaz->procesos_bloqueados);
     pthread_mutex_unlock(&interfaz->mutex_cola);
 
-    enviar_peticion_a_io_externo(interfaz, pcb->pid, tiempo, tam);
-
+    if(cantidad_esperando == 1){
+        enviar_peticion_a_io_externo(interfaz, nueva_peticion);
+    }
+    
     return;
 }
 
 t_interfaz_io* buscar_interfaz_por_tipo(io_tipo tipo_buscado){
 
     pthread_mutex_lock(&mutex_lista_interfaces);
-    bool _es_la_interfaz(void*p){
-        t_interfaz_io* e = (t_interfaz_io*) p;
-        return e->tipo == tipo_buscado;
+    t_interfaz_io* mejor_interfaz = NULL;
+    int menor_cantidad_bloqueados = -1;
+
+    for(int i = 0; i < list_size(lista_interfaces_conectadas); i++){
+        t_interfaz_io* interfaz_actual = list_get(lista_interfaces_conectadas, i);
+
+        if(interfaz_actual->tipo == tipo_buscado){
+            pthread_mutex_lock(&interfaz_actual->mutex_cola);
+            int en_espera = list_size(interfaz_actual->procesos_bloqueados);
+            pthread_mutex_unlock(&interfaz_actual->mutex_cola);
+
+            if(mejor_interfaz == NULL || en_espera < menor_cantidad_bloqueados){
+                mejor_interfaz = interfaz_actual;
+                menor_cantidad_bloqueados = en_espera;
+            }
+        }
     }
 
-    t_interfaz_io* encontrado = list_find(lista_interfaces_conectadas, _es_la_interfaz);
+    
     pthread_mutex_unlock(&mutex_lista_interfaces);
 
-    return encontrado;
+    return mejor_interfaz;
 
 }
 
-void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, uint32_t pid, uint32_t tiempo, uint32_t tam){
+void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* peticion){
 
     int socket_io = interfaz->socket;
     t_buffer* buffer;
     
-    if(interfaz->tipo == IO_STDOUT){
+    if(interfaz->tipo == IO_STDOUT || interfaz->tipo == IO_STDOUT){
         
         //Se desarrollara despues cuando desarrollemos la comunicacion con la memoria
-        buffer = buffer_create(sizeof(uint32_t) + tam);
-        buffer_add_uint32(buffer, pid);
-        
-        
-    }
-    else{
         buffer = buffer_create(sizeof(uint32_t) * 2);
-        buffer_add_uint32(buffer, pid);
-        if(interfaz->tipo == IO_SLEEP){
-            buffer_add_uint32(buffer, tiempo);
-        }
-        else{
-            buffer_add_uint32(buffer, tam);
-        }
+        buffer_add_uint32(buffer, peticion->pcb->pid);
+        buffer_add_uint32(buffer, peticion->tam);
         
     }
-    send(socket_io, buffer->stream, buffer->size, 0);
+    else if(interfaz->tipo == IO_SLEEP){
+        buffer = buffer_create(sizeof(uint32_t) * 2);
+        buffer_add_uint32(buffer, peticion->pcb->pid);
+        buffer_add_uint32(buffer, peticion->tiempo);
+        
+    }
+
+    enviar_paquete(socket_io, 0, buffer);
     buffer_destroy(buffer);
     return;
+}
+
+void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log* logger){
+
+    t_kernel_mutex* mutex = buscar_mutex_por_nombre(nombre);
+
+    if(operacion == OP_MUTEX_CREATE){
+        log_info(logger, "## (%d) - Solicitó syscall: MUTEX_CREATE", pcb->pid);
+
+        if(mutex == NULL){
+            t_kernel_mutex* nuevo_mutex = malloc(sizeof(t_kernel_mutex));
+            nuevo_mutex->nombre = strdup(nombre);
+            nuevo_mutex->tomado = 0;
+            nuevo_mutex->duenio = NULL;
+            nuevo_mutex->bloqueados = list_create();
+            pthread_mutex_init(&nuevo_mutex->mutex_instancia, NULL);
+
+            pthread_mutex_lock(&mutex_lista_global_mutex);
+            list_add(lista_global_mutex, nuevo_mutex);
+            pthread_mutex_unlock(&mutex_lista_global_mutex);
+
+            log_info(logger, "## Mutex creado %s", nombre);
+
+        }
+        meter_en_ready(pcb, logger);
+        return;
+    }
+
+    if(mutex == NULL){
+        
+        log_error(logger, "## Mutex %s no encontrado. Enviando PID %d a EXIT", nombre, pcb->pid);
+        finalizar_proceso(pcb, "INVALID_RESOURCE", logger);
+        return;
+    }
+    
+    pthread_mutex_lock(&mutex->mutex_instancia);
+    if(operacion == OP_MUTEX_LOCK){
+        log_info(logger, "## (%d) - Solicitó syscall: MUTEX_LOCK", pcb->pid);
+        if(mutex->tomado == 0){
+            mutex->tomado = 1;
+            mutex->duenio = pcb;
+            log_info(logger, "## (%d) Toma el mutex %s", pcb->pid, mutex->nombre);
+            pcb->estado = READY;
+            meter_en_ready(pcb, logger);
+        }
+        else{
+            pcb->estado = BLOCK;
+            list_add(mutex->bloqueados, pcb);
+            log_info(logger, "## (%d) - Bloqueado por mutex %s", pcb->pid, mutex->nombre);
+        }
+    }
+    else if(operacion == OP_MUTEX_UNLOCK){
+        log_info(logger, "## (%d) - Solicitó syscall: MUTEX_UNLOCK", pcb->pid);
+        log_info(logger, "## (%d) Libera el Mutex %s", pcb->pid, mutex->nombre);
+
+        if(!list_is_empty(mutex->bloqueados)){
+            t_pcb* pcb_desbloqueado = list_remove(mutex->bloqueados, 0);
+            mutex->duenio = pcb_desbloqueado;
+
+            meter_en_ready(pcb_desbloqueado, logger);
+            log_info(logger, "## (%d) Toma el mutex %s", pcb_desbloqueado->pid, mutex->nombre);
+        }
+        else{
+            mutex->tomado = 0;
+            mutex->duenio = NULL;
+        }
+        meter_en_ready(pcb, logger);
+    }
+    pthread_mutex_unlock(&mutex->mutex_instancia);
+
+    return;
+}
+
+t_kernel_mutex* buscar_mutex_por_nombre(char* nombre_buscado){
+    pthread_mutex_lock(&mutex_lista_global_mutex);
+
+    bool _es_el_mutex(void* p){
+        t_kernel_mutex* e = (t_kernel_mutex*)p;
+        return strcmp(e->nombre, nombre_buscado) == 0;
+    }
+    t_kernel_mutex* encontrado = list_find(lista_global_mutex, _es_el_mutex);
+
+    pthread_mutex_unlock(&mutex_lista_global_mutex);
+    return encontrado;
+}
+
+char* estado_a_string(t_estado estado) {
+    switch (estado) {
+        case NEW: return "NEW";
+        case READY: return "READY";
+        case EXEC: return "EXEC";
+        case BLOCK: return "BLOCK";
+        case EXIT: return "EXIT";
+        case SUSP_READY: return "SUSP_READY";
+        case SUSP_BLOCK: return "SUSP_BLOCK";
+        default: return "UNKNOWN";
+    }
+}
+
+void meter_en_ready(t_pcb* pcb, t_log* logger){
+
+    char* estado_anterior = estado_a_string(pcb->estado);
+    pcb->estado = READY;
+    log_info(logger, "## (%d) Pasa del estado %s al estado READY", pcb->pid, estado_anterior);
+
+    pthread_mutex_lock(&mutex_READY);
+    list_add(cola_READY, pcb);
+    pthread_mutex_unlock(&mutex_READY);
+    sem_post(&sem_procesos_ready);
+    
+    return;
+}
+
+void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger){
+    pcb->estado = EXIT;
+
+    log_info(logger, "## (%d) finalizó su ejecución con motivo de %s", pcb->pid, motivo);
+
+    pthread_mutex_lock(&mutex_EXIT);
+    list_add(cola_EXIT, pcb);
+    pthread_mutex_unlock(&mutex_EXIT);
+    sem_post(&sem_procesos_exit);
+    return;
+
 }

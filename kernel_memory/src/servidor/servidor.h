@@ -1,7 +1,7 @@
 #ifndef SERVIDOR_H_
 #define SERVIDOR_H_
 
-#include <commons/config.h>
+#include "config/config.h"
 #include <commons/log.h>
 #include <stdbool.h>
 
@@ -12,7 +12,7 @@ typedef struct km_servidor_multihilo km_servidor_multihilo_t;
  * (sigue aceptando conexiones mientras el proceso viva).
  * Por cada cliente se crea un hilo en detach que atiende el socket.
  */
-bool km_servidor_multihilo_inicializar(t_log *logger, t_config *cfg, km_servidor_multihilo_t **out);
+bool km_servidor_multihilo_inicializar(t_log *logger, configKernelMemory *cfg, km_servidor_multihilo_t **out);
 
 /** Bloquea hasta SIGINT/SIGTERM (g_corriendo = 0). */
 void km_servidor_multihilo_esperar(km_servidor_multihilo_t *srv);

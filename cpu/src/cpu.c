@@ -1,3 +1,4 @@
+#include "cpu.h"
 #include "conexiones/conexiones.h"
 #include <commons/config.h>
 #include <commons/log.h>
@@ -5,41 +6,74 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-t_log *logger;
-t_config *config;
+t_log*    logger;
+t_config* config;
 
 int main(int argc, char *argv[]) {
-  if (argc < 3) {
-    fprintf(stderr, "Uso: %s [Archivo Config] [Identificador]\n", argv[0]);
-    return EXIT_FAILURE;
-  }
+    if (argc < 3) {
+        fprintf(stderr, "Uso: %s [Archivo Config] [Identificador]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
 
-  char *config_path = argv[1];
-  char *cpu_id = argv[2];
+    char* config_path = argv[1];
+    char* cpu_id      = argv[2];
 
-  // abrir config con common
-  config = config_create(config_path);
-  // dirección para que C ubique config
-  if (config == NULL) {
-    fprintf(stderr, "error al leer archivo de config\n");
-    return EXIT_FAILURE;
-  }
-  //  Construir el nombre del archivo
-  char log_path[64];
-  snprintf(log_path, sizeof(log_path), "cpu_%s.log", cpu_id);
+    // Cargar configuración
+    config = config_create(config_path);
+    if (config == NULL) {
+        fprintf(stderr, "Error al leer archivo de config\n");
+        return EXIT_FAILURE;
+    }
 
-  // crear logger
-  logger = log_create(
-      log_path, "CPU", true,
-      log_level_from_string(config_get_string_value(config, "LOG_LEVEL")));
+    // Crear logger con identificador de CPU
+    char log_path[64];
+    snprintf(log_path, sizeof(log_path), "cpu_%s.log", cpu_id);
+    logger = log_create(log_path, "CPU", true,
+                        log_level_from_string(config_get_string_value(config, "LOG_LEVEL")));
 
-  // conexion con modulos
-  int fd_scheduler = conectar_a_modulo("SCHEDULER");
-  enviar_handshake_cpu(fd_scheduler, cpu_id);
+    // Conexión con módulos
+    int fd_scheduler = conectar_a_modulo("SCHEDULER");
+    enviar_handshake_cpu(fd_scheduler, cpu_id);
 
-  int fd_memory = conectar_a_modulo("MEMORY");
-  enviar_handshake_cpu(fd_memory, cpu_id);
+    int fd_memory = conectar_a_modulo("MEMORY");
+    enviar_handshake_cpu(fd_memory, cpu_id);
 
-  close(fd_scheduler);
-  close(fd_memory);
+    log_info(logger, "CPU %s conectada al Scheduler y Memory", cpu_id);
+
+    // Loop principal: esperar OP_PROCESO del Scheduler
+    while (1) {
+        op_code cod_op;
+        if (recv(fd_scheduler, &cod_op, sizeof(op_code), MSG_WAITALL) <= 0) {
+            log_error(logger, "Conexión perdida con Scheduler");
+            break;
+        }
+
+        if (cod_op != OP_PROCESO) {
+            log_warning(logger, "Op code inesperado: %d", cod_op);
+            continue;
+        }
+
+        // Recibir PID
+        uint32_t pid;
+        if (recibir_uint32(fd_scheduler, &pid) != 0) {
+            log_error(logger, "Error al recibir PID del Scheduler");
+            break;
+        }
+
+        log_info(logger, "## CPU %s recibió PID %u para ejecutar", cpu_id, pid);
+
+        // Inicializar registros en cero para este proceso
+        t_registros regs;
+        registros_inicializar_cero(&regs);
+
+        // Arrancar el ciclo de instrucción
+        ciclo_instruccion(pid, &regs, fd_memory, fd_scheduler);
+    }
+
+    close(fd_scheduler);
+    close(fd_memory);
+    log_destroy(logger);
+    config_destroy(config);
+
+    return EXIT_SUCCESS;
 }

@@ -5,7 +5,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
-#include <sys/socket.h>
 #include <signal.h>
 #include <netdb.h>
 #include <string.h>
@@ -16,7 +15,7 @@ typedef enum{
     OP_SCH,
     OP_STICK,
     OP_SWAP,
-    OP_PCB,
+    OP_PROCESO,
     OP_INTERRUPT,
     OP_PROCESO_INTERRUPTED,
     OP_PROCESO_EXIT,
@@ -32,7 +31,14 @@ typedef enum{
     /** Kernel Scheduler → Kernel Memory: crear contexto de ejecución (PID + ruta relativa al base). */
     OP_CREAR_CONTEXTO_PROCESO,
     /** Kernel Memory → Kernel Scheduler: variación de memoria por memory stick (`int32_t` en wire). */
-    OP_NOTIF_MEMORIA
+    OP_NOTIF_MEMORIA,
+    // Kernel Memory -> Kernel Scheduler: si hay corrupcion de memoria
+    OP_NOTIF_BSOD,
+    //CPU -> Kernel_Scheduler: creacion de nuevo proceso
+    OP_INIT_PROC,
+    /** Kernel Memory → Kernel Scheduler: contexto de ejecución listo (`uint32_t` pid en payload). */
+    OP_NOTIF_CONTEXTO_CREADO,
+    OP_FETCH_INSTRUCCION // CPU -> Kernel Memory: hacer el fetch
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */
@@ -41,8 +47,7 @@ typedef enum{
 void saludar(char* quien);
 int iniciar_servidor(char* puerto);
 int crear_conexion(char* ip, char* puerto);
-void enviar_pcb(int fd, t_pcb* pcb, op_code cod_op);
-t_pcb* recibir_pcb(int fd);
+void enviar_paquete(int socket_destino, op_code cod_op, t_buffer* buffer);
 
 /** Envía solo el código de operación (tamaño `sizeof(op_code)`), sin esperar ack. */
 int enviar_cod_op(int fd, op_code op);
@@ -74,5 +79,10 @@ int enviar_crear_contexto_proceso(int fd, uint32_t pid, const char *ruta_relativ
  * Retorna 0 si OK, -1 si error.
  */
 int recibir_crear_contexto_proceso_payload(int fd, uint32_t *pid, char **ruta_relativa_instrucciones);
+
+/**
+ * Respuesta a OP_FETCH_INSTRUCCION: `[uint32 size][uint32 str_len][bytes…]` (mismo formato que espera la CPU).
+ */
+int enviar_respuesta_fetch_instruccion(int fd, const char *linea);
 
 #endif

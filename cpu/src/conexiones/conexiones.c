@@ -16,9 +16,9 @@ int conectar_a_modulo(char* nombre_modulo)
 
     // 3. Conectarse usando el utils de la cátedra
     int fd = crear_conexion(ip, puerto);
-
     // 4. Loggear la conexión exitosa
     log_info(logger, "## Conectado a %s",nombre_modulo);
+    printf("AAAAAAA");
 
     return fd;
 }

@@ -2,14 +2,15 @@
 #include <servidor/servidor.h>
 #include <utils/hello.h>
 
+
 int main(int argc, char* argv[]) {
     saludar("kernel_scheduler");
 
     t_config* config_sc = NULL;
     t_log* log_sc = NULL;
 
-    if(argc < 2){
-        fprintf(stderr, "Usar: %s [archivo config]\n", argv[0]);
+    if(argc < 3){
+        fprintf(stderr, "Usar: %s [archivo config] [Path Proceso Inicial]\n", argv[0]);
         return EXIT_FAILURE;
     }
     if(!iniciar_sc(argv[1], &config_sc, &log_sc)){
@@ -60,8 +61,8 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
-    log_info(log_sc, "## Conectado a Kernel Memory (handshake SCH OK)\n");
-    
+    log_info(log_sc, "## Conectado a Kernel Memory\n");
+
     
     char* port_escucha = config_get_string_value(config_sc, "PORT");
     if(strcmp(port_escucha, "") == 0){
@@ -78,12 +79,20 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
-
-
     log_info(log_sc, "Kernel Scheduler escuchando en el puerto %s", port_escucha);
 
     iniciar_planificador();
     log_info(log_sc, "PLanificador inicializado correctamente");
+    
+    char* path_proceso_inicial = argv[2];
+    crear_proceso_inicial(path_proceso_inicial, fd_kernelmemory, log_sc);
+
+    kernel_memory_args kernelmemory_args;
+    kernelmemory_args.log_sc = log_sc;
+    kernelmemory_args.socket = fd_kernelmemory;
+    pthread_t thread_mem;
+    pthread_create(&thread_mem, NULL, hilo_escucha_memoria, &kernelmemory_args);
+    pthread_detach(thread_mem);
 
     pthread_t thread_largo_plazo;
     pthread_create(&thread_largo_plazo, NULL, hilo_largo_plazo, log_sc);
@@ -96,6 +105,10 @@ int main(int argc, char* argv[]) {
     pthread_t thread_corto_plazo;
     pthread_create(&thread_corto_plazo, NULL, hilo_corto_plazo, &args_corto_plazo);
     pthread_detach(thread_corto_plazo);
+
+    pthread_t thread_finalizador;
+    pthread_create(&thread_finalizador, NULL, hilo_finalizador, &fd_kernelmemory);
+    pthread_detach(thread_finalizador);
 
     //Funcion para atender los modulos
     sc_servidor_espera(fd_escucha, fd_kernelmemory, log_sc, config_sc);

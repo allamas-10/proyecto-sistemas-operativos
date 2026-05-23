@@ -5,8 +5,8 @@
 #include <utils/protocolos.h>
 
 /**
- * Registra un PCB enviado por la CPU (la memoria del kernel conserva la copia hasta liberación explícita).
- * Pendiente: enlazar con tablas de segmentos / contexto de ejecución real.
+ * Sincroniza el `t_ctx` del pid con los registros del PCB que envía la CPU
+ * (mientras el módulo CPU siga usando `OP_PCB` en wire).
  */
 void km_atencion_cpu_procesar_pcb(t_pcb *pcb, t_log *logger);
 

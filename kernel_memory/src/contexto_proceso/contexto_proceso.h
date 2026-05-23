@@ -1,25 +1,41 @@
 #ifndef CONTEXTO_PROCESO_H_
 #define CONTEXTO_PROCESO_H_
 
-#include <commons/config.h>
+#include "config/config.h"
 #include <commons/log.h>
 #include <stdint.h>
 #include <utils/protocolos.h>
 
-/**
- * Implementación definitiva: abrir `ruta_absoluta_instrucciones`, cargar instrucciones en memoria y armar el PCB.
- * Hoy (MOCK) solo crea un `t_pcb` con estado NEW, prioridad 0 y **todos los registros en 0**.
- */
-t_pcb *km_crear_contexto_ejecucion_proceso(uint32_t pid, const char *ruta_absoluta_instrucciones, t_log *logger);
-
-/** Libera el PCB devuelto por `km_crear_contexto_ejecucion_proceso`. */
-void km_destruir_contexto_proceso(t_pcb *pcb);
+void km_contexto_inicializar_almacen(void);
+void km_contexto_finalizar_almacen(void);
 
 /**
- * Arma la ruta absoluta con `PATH_BASE_INSTRUCCIONES` (o, si no está, `SCRIPTS_BASEPATH`) + ruta relativa
- * del scheduler y delega en `km_crear_contexto_ejecucion_proceso`.
+ * Contexto de ejecución (`t_ctx`): registros + instrucciones del proceso en Kernel Memory.
+ * La CPU obtiene instrucciones vía `OP_FETCH_INSTRUCCION` (pid + PC); el scheduler solo intercambia PIDs/PCBs.
+ *
+ * Crea un `t_ctx`, carga instrucciones desde `ruta_absoluta_instrucciones` y registra el PID.
  */
-t_pcb *km_procesar_solicitud_crear_contexto_desde_scheduler(uint32_t pid, const char *ruta_relativa_instrucciones,
-                                                            t_config *cfg, t_log *logger);
+t_ctx *km_crear_contexto_ejecucion_proceso(uint32_t pid, const char *ruta_absoluta_instrucciones,
+                                           t_log *logger);
+
+/** Elimina el contexto asociado al PID (instrucciones + registros). */
+void km_destruir_contexto(uint32_t pid, t_log *logger);
+
+t_ctx *km_obtener_contexto(uint32_t pid);
+
+/**
+ * Arma la ruta absoluta con `SCRIPTS_BASEPATH` + ruta relativa del scheduler.
+ */
+t_ctx *km_procesar_solicitud_crear_contexto_desde_scheduler(uint32_t pid, const char *ruta_relativa_instrucciones,
+                                                            configKernelMemory *cfg, t_log *logger);
+
+/** Devuelve la línea de pseudocódigo en `pc` o NULL si está fuera de rango. */
+const char *km_fetch_instruccion_linea(uint32_t pid, uint32_t pc, t_log *logger);
+
+/** Sincroniza los registros del `t_ctx` con los del PCB recibido desde la CPU. */
+void km_actualizar_contexto_desde_pcb(t_pcb *pcb, t_log *logger);
+
+void km_set_instruction_delay_ms(uint32_t delay_ms);
+uint32_t km_get_instruction_delay_ms(void);
 
 #endif
