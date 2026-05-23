@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <utils/protocolos.h>
 
 
 
@@ -35,6 +36,19 @@ void io_finalizar(t_config *config, t_log *logger) {
     }
     if (config != NULL) {
         config_destroy(config);
+    }
+}
+
+io_tipo io_obtener_tipo(char* tipo_str, t_log* logger) {
+    if (strcmp(tipo_str, "SLEEP") == 0)
+        return IO_SLEEP;
+    else if (strcmp(tipo_str, "STDIN") == 0)
+        return IO_STDIN;
+    else if (strcmp(tipo_str, "STDOUT") == 0)
+        return IO_STDOUT;
+    else {
+        log_error(logger, "Tipo de operacion invalido: %s", tipo_str);
+        return -1;
     }
 }
 
