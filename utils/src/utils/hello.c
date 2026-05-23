@@ -226,3 +226,25 @@ void enviar_paquete(int socket_destino, op_code cod_op, t_buffer* buffer){
   return;
 }
 
+int enviar_respuesta_fetch_instruccion(int fd, const char *linea) {
+  const char *texto = linea != NULL ? linea : "";
+  uint32_t str_len = (uint32_t)(strlen(texto) + 1);
+
+  t_buffer *buffer = buffer_create(sizeof(uint32_t) + str_len);
+  if (buffer == NULL) {
+    return -1;
+  }
+  buffer_add_string(buffer, str_len, (char *)texto);
+
+  if (enviar_uint32(fd, buffer->size) != 0) {
+    buffer_destroy(buffer);
+    return -1;
+  }
+  if (enviar_todo(fd, buffer->stream, buffer->size) != 0) {
+    buffer_destroy(buffer);
+    return -1;
+  }
+  buffer_destroy(buffer);
+  return 0;
+}
+

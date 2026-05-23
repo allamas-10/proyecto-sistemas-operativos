@@ -1,20 +1,41 @@
 #include "config.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-configKernelMemory cargarYMostrarArchivoConfiguracion(t_config *config) {
-    configKernelMemory km_config;
+static char *duplicar_clave(t_config *config, const char *clave) {
+    char *valor = config_get_string_value(config, (char*) clave);
+    if (valor == NULL) {
+        fprintf(stderr, "Falta la clave «%s» en kernel_memory.config\n", clave);
+        return NULL;
+    }
+    return strdup(valor);
+}
 
-    km_config.logLevel = strdup(config_get_string_value(config, "LOG_LEVEL"));
-    km_config.segmentMaxSize = (uint32_t)config_get_int_value(config, "SEGMENT_MAX_SIZE");
-    km_config.allocationStrategy = strdup(config_get_string_value(config, "ALLOCATION_STRATEGY"));
-    km_config.instructionDelay = (uint32_t)config_get_int_value(config, "INSTRUCTION_DELAY");
-    km_config.compactionDelay = (uint32_t)config_get_int_value(config, "COMPACTION_DELAY");
-    km_config.scriptsBasepath = strdup(config_get_string_value(config, "SCRIPTS_BASEPATH"));
-    km_config.puerto = strdup(config_get_string_value(config, "PORT"));
+bool cargarYMostrarArchivoConfiguracion(t_config *config, configKernelMemory *out) {
+    if (config == NULL || out == NULL) {
+        return false;
+    }
 
-    return km_config;
+    memset(out, 0, sizeof(*out));
+
+    out->logLevel = duplicar_clave(config, "LOG_LEVEL");
+    out->allocationStrategy = duplicar_clave(config, "ALLOCATION_STRATEGY");
+    out->scriptsBasepath = duplicar_clave(config, "SCRIPTS_BASEPATH");
+    out->puerto = duplicar_clave(config, "PORT");
+
+    if (out->logLevel == NULL || out->allocationStrategy == NULL || out->scriptsBasepath == NULL ||
+        out->puerto == NULL) {
+        liberar_config_kernel_memory(out);
+        return false;
+    }
+
+    out->segmentMaxSize = (uint32_t)config_get_int_value(config, "SEGMENT_MAX_SIZE");
+    out->instructionDelay = (uint32_t)config_get_int_value(config, "INSTRUCTION_DELAY");
+    out->compactionDelay = (uint32_t)config_get_int_value(config, "COMPACTION_DELAY");
+
+    return true;
 }
 
 void liberar_config_kernel_memory(configKernelMemory *cfg) {

@@ -1,5 +1,6 @@
 #include "inicializacion/inicializacion_km.h"
 #include "config/config.h"
+#include "contexto_proceso/contexto_proceso.h"
 #include "servidor/servidor.h"
 
 #include <stdio.h>
@@ -18,7 +19,13 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    configKernelMemory config_km = cargarYMostrarArchivoConfiguracion(cfg);
+    configKernelMemory config_km;
+    if (!cargarYMostrarArchivoConfiguracion(cfg, &config_km)) {
+        km_finalizar(cfg, logger);
+        return EXIT_FAILURE;
+    }
+    km_contexto_inicializar_almacen();
+    km_set_instruction_delay_ms(config_km.instructionDelay);
     log_info(logger,
              "Config cargada: LOG_LEVEL=%s SEGMENT_MAX_SIZE=%u ALLOCATION_STRATEGY=%s INSTRUCTION_DELAY=%u "
              "COMPACTION_DELAY=%u SCRIPTS_BASEPATH=%s PORT=%s",
