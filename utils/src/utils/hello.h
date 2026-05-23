@@ -34,7 +34,7 @@ typedef enum{
     OP_NOTIF_MEMORIA,
     // Kernel Memory -> Kernel Scheduler: si hay corrupcion de memoria
     OP_NOTIF_BSOD,
-    OP_FETCH_INSTRUCCION // CPU -> Kernel Memory: hacer el fetch,
+    OP_FETCH_INSTRUCCION, // CPU -> Kernel Memory: hacer el fetch,
     //CPU -> Kernel_Scheduler: creacion de nuevo proceso
     OP_INIT_PROC
 } op_code;
