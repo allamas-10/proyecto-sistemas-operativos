@@ -1,0 +1,264 @@
+#include "atencion_scheduler.h"
+
+#include "contexto_proceso/contexto_proceso.h"
+
+#include <utils/protocolos.h>
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+/*
+ * Payloads esperados (todos vía enviar_paquete), pid siempre al inicio:
+ *
+ * OP_COPY_MEM:         pid, tamanio
+ * OP_MUTEX_*:          pid, string (nombre mutex)
+ * OP_MEM_ALLOC:        pid, id_segmento, tamanio
+ * OP_MEM_FREE:         pid, id_segmento
+ * OP_SLEEP:            pid, tiempo_ms
+ * OP_STDOUT / STDIN:   pid, dir_logica, tamanio
+ * OP_CREAR_CONTEXTO / OP_INIT_PROC: pid, string path [, prioridad en INIT_PROC]
+ * OP_FINALIZACION:     pid
+ */
+
+static t_buffer *recibir_payload_paquete(int fd, t_log *logger) {
+    uint32_t size = 0;
+    if (recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0) {
+        log_error(logger, "Scheduler: error al recibir tamaño de paquete");
+        return NULL;
+    }
+    t_buffer *buffer = buffer_create(size);
+    if (buffer == NULL) {
+        log_error(logger, "Scheduler: no se pudo crear buffer (size=%u)", size);
+        return NULL;
+    }
+    if (recv(fd, buffer->stream, size, MSG_WAITALL) <= 0) {
+        log_error(logger, "Scheduler: error al recibir payload (size=%u)", size);
+        buffer_destroy(buffer);
+        return NULL;
+    }
+    return buffer;
+}
+
+static bool leer_pid(t_buffer *buffer, uint32_t *pid, t_log *logger, const char *operacion) {
+    if (buffer == NULL || pid == NULL) {
+        return false;
+    }
+    if ((size_t)(buffer->size - buffer->offset) < sizeof(uint32_t)) {
+        log_error(logger, "%s: payload demasiado corto para pid", operacion);
+        return false;
+    }
+    *pid = buffer_read_uint32(buffer);
+    return true;
+}
+
+static void log_pendiente(t_log *logger, const char *operacion, uint32_t pid) {
+    log_info(logger, "## [%s] pid=%u — recibido (implementación pendiente)", operacion, pid);
+}
+
+static bool atender_copy_mem(t_buffer *buffer, t_log *logger) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "COPY_MEM")) {
+        return false;
+    }
+    if ((size_t)(buffer->size - buffer->offset) < sizeof(uint32_t)) {
+        log_error(logger, "COPY_MEM: falta tamaño en payload (pid=%u)", pid);
+        return false;
+    }
+    uint32_t tamanio = buffer_read_uint32(buffer);
+    log_info(logger,
+             "## COPY_MEM pid=%u — tamaño=%u bytes (SI→DI, pendiente de memoria física)",
+             pid, tamanio);
+    log_pendiente(logger, "COPY_MEM", pid);
+    return true;
+}
+
+static bool atender_mutex(t_buffer *buffer, t_log *logger, const char *operacion) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, operacion)) {
+        return false;
+    }
+    char *nombre = buffer_read_string(buffer);
+    if (nombre == NULL) {
+        log_error(logger, "%s: falta nombre de mutex (pid=%u)", operacion, pid);
+        return false;
+    }
+    log_info(logger, "## %s pid=%u — mutex=«%s» (pendiente)", operacion, pid, nombre);
+    log_pendiente(logger, operacion, pid);
+    free(nombre);
+    return true;
+}
+
+static bool atender_mem_alloc(t_buffer *buffer, t_log *logger) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "MEM_ALLOC")) {
+        return false;
+    }
+    if ((size_t)(buffer->size - buffer->offset) < 2 * sizeof(uint32_t)) {
+        log_error(logger, "MEM_ALLOC: payload incompleto (pid=%u)", pid);
+        return false;
+    }
+    uint32_t id_segmento = buffer_read_uint32(buffer);
+    uint32_t tamanio = buffer_read_uint32(buffer);
+    log_info(logger,
+             "## MEM_ALLOC pid=%u — id_segmento=%u tamaño=%u (pendiente)",
+             pid, id_segmento, tamanio);
+    log_pendiente(logger, "MEM_ALLOC", pid);
+    return true;
+}
+
+static bool atender_mem_free(t_buffer *buffer, t_log *logger) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "MEM_FREE")) {
+        return false;
+    }
+    if ((size_t)(buffer->size - buffer->offset) < sizeof(uint32_t)) {
+        log_error(logger, "MEM_FREE: falta id_segmento (pid=%u)", pid);
+        return false;
+    }
+    uint32_t id_segmento = buffer_read_uint32(buffer);
+    log_info(logger, "## MEM_FREE pid=%u — id_segmento=%u (pendiente)", pid, id_segmento);
+    log_pendiente(logger, "MEM_FREE", pid);
+    return true;
+}
+
+static bool atender_sleep(t_buffer *buffer, t_log *logger) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "SLEEP")) {
+        return false;
+    }
+    if ((size_t)(buffer->size - buffer->offset) < sizeof(uint32_t)) {
+        log_error(logger, "SLEEP: falta tiempo (pid=%u)", pid);
+        return false;
+    }
+    uint32_t tiempo = buffer_read_uint32(buffer);
+    log_info(logger, "## SLEEP pid=%u — tiempo=%u ms (pendiente)", pid, tiempo);
+    log_pendiente(logger, "SLEEP", pid);
+    return true;
+}
+
+static bool atender_std_io(t_buffer *buffer, t_log *logger, const char *operacion) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, operacion)) {
+        return false;
+    }
+    if ((size_t)(buffer->size - buffer->offset) < 2 * sizeof(uint32_t)) {
+        log_error(logger, "%s: payload incompleto (pid=%u)", operacion, pid);
+        return false;
+    }
+    uint32_t dir_logica = buffer_read_uint32(buffer);
+    uint32_t tamanio = buffer_read_uint32(buffer);
+    log_info(logger,
+             "## %s pid=%u — dir_logica=%u tamaño=%u (pendiente)",
+             operacion, pid, dir_logica, tamanio);
+    log_pendiente(logger, operacion, pid);
+    return true;
+}
+
+static bool atender_crear_contexto(t_buffer *buffer, configKernelMemory *cfg, t_log *logger,
+                                   km_on_contexto_creado_fn on_contexto_creado,
+                                   const char *operacion, bool con_prioridad) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, operacion)) {
+        return false;
+    }
+    char *ruta_rel = buffer_read_string(buffer);
+    if (ruta_rel == NULL) {
+        log_error(logger, "%s: falta path de instrucciones (pid=%u)", operacion, pid);
+        return false;
+    }
+
+    uint32_t prioridad = 0;
+    if (con_prioridad) {
+        if ((size_t)(buffer->size - buffer->offset) >= sizeof(uint32_t)) {
+            prioridad = buffer_read_uint32(buffer);
+        } else {
+            log_warning(logger, "%s pid=%u: prioridad no incluida en payload", operacion, pid);
+        }
+        log_info(logger, "## %s pid=%u — path=«%s» prioridad=%u", operacion, pid, ruta_rel,
+                 prioridad);
+    } else {
+        log_info(logger, "## %s pid=%u — path=«%s»", operacion, pid, ruta_rel);
+    }
+
+    t_ctx *ctx = km_procesar_solicitud_crear_contexto_desde_scheduler(pid, ruta_rel, cfg, logger);
+    free(ruta_rel);
+
+    if (ctx == NULL) {
+        log_error(logger, "%s: no se pudo crear contexto para pid=%u", operacion, pid);
+        return false;
+    }
+
+    if (on_contexto_creado != NULL) {
+        on_contexto_creado(pid, logger);
+    }
+    return true;
+}
+
+static bool atender_finalizacion(t_buffer *buffer, t_log *logger) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "EXIT")) {
+        return false;
+    }
+    log_info(logger, "## EXIT pid=%u — finalización de proceso (pendiente liberar segmentos)", pid);
+    log_pendiente(logger, "EXIT", pid);
+    return true;
+}
+
+static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, configKernelMemory *cfg,
+                                         t_log *logger, km_on_contexto_creado_fn on_contexto_creado) {
+    switch (op) {
+    case OP_COPY_MEM:
+        return atender_copy_mem(buffer, logger);
+    case OP_MUTEX_CREATE:
+        return atender_mutex(buffer, logger, "MUTEX_CREATE");
+    case OP_MUTEX_LOCK:
+        return atender_mutex(buffer, logger, "MUTEX_LOCK");
+    case OP_MUTEX_UNLOCK:
+        return atender_mutex(buffer, logger, "MUTEX_UNLOCK");
+    case OP_MEM_ALLOC:
+        return atender_mem_alloc(buffer, logger);
+    case OP_MEM_FREE:
+        return atender_mem_free(buffer, logger);
+    case OP_SLEEP:
+        return atender_sleep(buffer, logger);
+    case OP_STDOUT:
+        return atender_std_io(buffer, logger, "STDOUT");
+    case OP_STDIN:
+        return atender_std_io(buffer, logger, "STDIN");
+    case OP_INIT_PROC:
+        return atender_crear_contexto(buffer, cfg, logger, on_contexto_creado, "INIT_PROC", true);
+    case OP_CREAR_CONTEXTO_PROCESO:
+        return atender_crear_contexto(buffer, cfg, logger, on_contexto_creado,
+                                      "CREAR_CONTEXTO_PROCESO", false);
+    case OP_FINALIZACION_PROCESO:
+        return atender_finalizacion(buffer, logger);
+    default:
+        log_warning(logger, "Operación desde Kernel Scheduler no soportada (op=%d)", (int)op);
+        return false;
+    }
+}
+
+void km_atencion_scheduler_atender(int fd, configKernelMemory *cfg, t_log *logger,
+                                   km_on_contexto_creado_fn on_contexto_creado) {
+    while (1) {
+        op_code op = 0;
+        if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
+            break;
+        }
+
+        t_buffer *buffer = recibir_payload_paquete(fd, logger);
+        if (buffer == NULL) {
+            break;
+        }
+
+        if (!procesar_operacion_scheduler(op, buffer, cfg, logger, on_contexto_creado)) {
+            buffer_destroy(buffer);
+            break;
+        }
+
+        buffer_destroy(buffer);
+    }
+}

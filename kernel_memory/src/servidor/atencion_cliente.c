@@ -1,6 +1,7 @@
 #include "atencion_cliente.h"
 
 #include "atencion_cpu/atencion_cpu.h"
+#include "atencion_scheduler/atencion_scheduler.h"
 #include "contexto_proceso/contexto_proceso.h"
 
 #include <utils/hello.h>
@@ -204,56 +205,7 @@ static void bucle_hasta_cierre(int fd, t_log *logger, const char *rol) {
 static void atender_kernel_scheduler(int fd, t_log *logger,
                                      configKernelMemory *cfg) {
   registrar_scheduler_fd(fd, logger);
-
-  while (1) {
-    op_code op;
-    if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
-      break;
-    }
-
-    if (op == OP_CREAR_CONTEXTO_PROCESO) {
-      uint32_t size = 0;
-      if (recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0) {
-        log_error(logger, "Error al recibir size de OP_CREAR_CONTEXTO_PROCESO");
-        break;
-      }
-
-      t_buffer *buffer = buffer_create(size);
-      if (buffer == NULL) {
-        log_error(logger,
-                  "No se pudo crear buffer para OP_CREAR_CONTEXTO_PROCESO");
-        break;
-      }
-      if (recv(fd, buffer->stream, size, MSG_WAITALL) <= 0) {
-        buffer_destroy(buffer);
-        log_error(logger,
-                  "Error al recibir payload de OP_CREAR_CONTEXTO_PROCESO");
-        break;
-      }
-
-      uint32_t pid = buffer_read_uint32(buffer);
-      char *ruta_rel = buffer_read_string(buffer);
-      buffer_destroy(buffer);
-
-      t_ctx *ctx = km_procesar_solicitud_crear_contexto_desde_scheduler(
-          pid, ruta_rel, cfg, logger);
-      free(ruta_rel);
-
-      if (ctx == NULL) {
-        log_error(logger, "No se pudo crear contexto para pid=%u", pid);
-      } else {
-        notificar_contexto_creado_scheduler(pid, logger);
-      }
-      continue;
-    }
-
-    log_warning(
-        logger,
-        "Operaci?n desde Kernel Scheduler no soportada (op=%d); cierro sesi?n",
-        (int)op);
-    break;
-  }
-
+  km_atencion_scheduler_atender(fd, cfg, logger, notificar_contexto_creado_scheduler);
   desregistrar_scheduler_fd(fd, logger);
   log_info(logger, "Kernel Scheduler desconectado (FD %d)", fd);
   close(fd);
