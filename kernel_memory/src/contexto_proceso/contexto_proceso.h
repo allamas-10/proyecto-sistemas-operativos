@@ -32,8 +32,8 @@ t_ctx *km_procesar_solicitud_crear_contexto_desde_scheduler(uint32_t pid, const 
 /** Devuelve la línea de pseudocódigo en `pc` o NULL si está fuera de rango. */
 const char *km_fetch_instruccion_linea(uint32_t pid, uint32_t pc, t_log *logger);
 
-/** Sincroniza los registros del `t_ctx` con los del PCB recibido desde la CPU. */
-void km_actualizar_contexto_desde_pcb(t_pcb *pcb, t_log *logger);
+/** Sincroniza los registros del `t_ctx` con los enviados desde la CPU. */
+void km_actualizar_contexto_registros(uint32_t pid, t_registros regs, t_log *logger);
 
 void km_set_instruction_delay_ms(uint32_t delay_ms);
 uint32_t km_get_instruction_delay_ms(void);

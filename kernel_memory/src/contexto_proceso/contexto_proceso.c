@@ -165,17 +165,14 @@ const char *km_fetch_instruccion_linea(uint32_t pid, uint32_t pc, t_log *logger)
     return linea;
 }
 
-void km_actualizar_contexto_desde_pcb(t_pcb *pcb, t_log *logger) {
-    if (pcb == NULL) {
-        return;
-    }
-    t_ctx *ctx = km_obtener_contexto(pcb->pid);
+void km_actualizar_contexto_registros(uint32_t pid, t_registros regs, t_log *logger) {
+    t_ctx *ctx = km_obtener_contexto(pid);
     if (ctx == NULL) {
-        log_warning(logger, "PCB recibido desde CPU sin contexto registrado (pid=%u)", pcb->pid);
+        log_warning(logger, "Registros recibidos desde CPU sin contexto registrado (pid=%u)", pid);
         return;
     }
-    //ctx_actualizar_registros(ctx, pcb->registros);
-    log_info(logger, "## Contexto pid=%u actualizado desde CPU (PC=%u)", pcb->pid, ctx->registros.PC);
+    ctx_actualizar_registros(ctx, regs);
+    log_info(logger, "## Contexto pid=%u actualizado desde CPU (PC=%u)", pid, ctx->registros.PC);
 }
 
 void km_set_instruction_delay_ms(uint32_t delay_ms) {
