@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <semaphore.h>
 #include <pthread.h>
+#include <string.h>
 
 extern t_list* cola_NEW;
 extern t_list* cola_READY;
@@ -78,12 +79,15 @@ typedef struct{
     io_tipo tipo;
     t_list* procesos_bloqueados;
     pthread_mutex_t mutex_cola;
+    char* dato_compartido;
+    sem_t sem_espera_memoria;
 } t_interfaz_io;
 
 typedef struct{
     t_pcb* pcb;
     uint32_t tiempo;
     uint32_t tam;
+    uint32_t dir;
 } t_peticion_io;
 
 bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc);
@@ -104,10 +108,10 @@ void registrar_ejecucion(t_cpu* cpu, t_pcb* pcb);
 void borrar_ejecucion(int socket, uint32_t pid);
 t_pcb* obtener_pcb_ejecucion(int socket);
 bool existe_en_lista(int socket, uint32_t pid);
-void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer* buffer);
-void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger);
+void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer* buffer, int socket_memory);
+void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger, int socket_memory);
 t_interfaz_io* buscar_interfaz_por_tipo(io_tipo tipo_buscado);
-void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* peticion);
+void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* peticion, int socket_memory);
 
 void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log* logger);
 char* estado_a_string(t_estado estado);

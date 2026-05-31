@@ -27,6 +27,7 @@ typedef enum{
     OP_STDIN,  
     OP_IO,
     OP_FIN,
+    OP_FIN_CON_DATOS,
     OP_FINALIZACION_PROCESO,
     /** Kernel Scheduler → Kernel Memory: crear contexto de ejecución (PID + ruta relativa al base). */
     OP_CREAR_CONTEXTO_PROCESO,
@@ -38,6 +39,14 @@ typedef enum{
     OP_INIT_PROC,
     /** Kernel Memory → Kernel Scheduler: contexto de ejecución listo (`uint32_t` pid en payload). */
     OP_NOTIF_CONTEXTO_CREADO,
+    //kernel memory -> kernel scheduler: le envia los datos leidos en la direccion solicitada
+    OP_RESPUESTA_LECTURA, 
+    //kernel scheduler -> kernel memory: le envia los datos para escribir en memoria
+    OP_ESCRIBIR_MEMORIA,
+    //kernel memory -> kernel scheduler: le envia que pudo escribir los datos correctamente
+    OP_OK_ESCRITURA,
+    // Kernel scheduler -> kernel memory: operacion para leer y mandar bytes para mostrarlo por IO
+    OP_LEER_MEMORIA,
     OP_FETCH_INSTRUCCION // CPU -> Kernel Memory: hacer el fetch
 } op_code;
 

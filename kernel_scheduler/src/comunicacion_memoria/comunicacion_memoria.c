@@ -1,4 +1,5 @@
 #include "comunicacion_memoria.h"
+#include <control_sc/control_sc.h>
 
 void notificar_creacion_a_memoria(int socket, uint32_t pid, char* path){
     op_code cod_op = OP_CREAR_CONTEXTO_PROCESO;
@@ -34,6 +35,7 @@ void* hilo_escucha_memoria(void* args){
 
             log_error(logger, "## Blue Screen Death (BSOD) detectado\n");
             break;
+
         case OP_NOTIF_MEMORIA:
 
             int32_t tam_memoria;
@@ -46,7 +48,9 @@ void* hilo_escucha_memoria(void* args){
 
             log_info(logger, "Memoria disponible: %d", (int32_t) tam_memoria);
             break;
+
         case OP_NOTIF_CONTEXTO_CREADO:
+
             recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
 
             t_buffer* buffer_contexto = buffer_create(size);
@@ -58,6 +62,86 @@ void* hilo_escucha_memoria(void* args){
             log_info(logger, "Memoria confirmó la creación del contexto para el PID: %d", pid_confirmado);
 
             break;
+
+        case OP_RESPUESTA_LECTURA:
+
+            recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
+            t_buffer* buffer_lectura = buffer_create(size);
+            recv(fd_memory, buffer_lectura->stream, size, MSG_WAITALL);
+
+            uint32_t pid = buffer_read_uint32(buffer_lectura);
+            char* texto_leido = buffer_read_string(buffer_lectura);
+            buffer_destroy(buffer_lectura);
+            t_interfaz_io* interfaz_destino = NULL;
+
+            pthread_mutex_lock(&mutex_lista_interfaces);
+            for(int i = 0;i < list_size(lista_interfaces_conectadas); i++){
+                t_interfaz_io* actual = list_get(lista_interfaces_conectadas, i);
+
+                if(actual->tipo == IO_STDOUT){
+                    pthread_mutex_lock(&actual->mutex_cola);
+
+                    if(list_size(actual->procesos_bloqueados) > 0){
+                        t_peticion_io* peticion_actual = list_get(actual->procesos_bloqueados, 0);
+
+                        if(peticion_actual->pcb->pid == pid){
+                            interfaz_destino = actual;
+                            pthread_mutex_unlock(&actual->mutex_cola);
+                            break;
+                        }
+                    }
+                    pthread_mutex_unlock(&actual->mutex_cola);
+                }
+            }
+            pthread_mutex_unlock(&mutex_lista_interfaces);
+
+            if(interfaz_destino != NULL){
+                interfaz_destino->dato_compartido = texto_leido;
+                sem_post(&interfaz_destino->sem_espera_memoria);
+            }
+            else{
+                log_error(logger, "Interfaz no encontrada para STDOUT");
+                free(texto_leido);
+            }
+
+            break;
+
+        case OP_OK_ESCRITURA:
+            recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
+            t_buffer* buffer_ok = buffer_create(size);
+
+            recv(fd_memory, buffer_ok->stream, size, MSG_WAITALL);
+            uint32_t pid_escrito = buffer_read_uint32(buffer_ok);
+            buffer_destroy(buffer_ok);
+            t_interfaz_io* interfaz_escrito = NULL;
+
+            pthread_mutex_lock(&mutex_lista_interfaces);
+            for(int i = 0; i < list_size(lista_interfaces_conectadas); i++){
+                t_interfaz_io* actual = list_get(lista_interfaces_conectadas, i);
+                if(actual->tipo == IO_STDIN){
+                    pthread_mutex_lock(&actual->mutex_cola);
+
+                    if(list_size(actual->procesos_bloqueados) > 0){
+                        t_peticion_io* peticion = list_get(actual->procesos_bloqueados, 0);
+                        if(peticion->pcb->pid == pid_escrito){
+                            interfaz_escrito = actual;
+                            pthread_mutex_unlock(&actual->mutex_cola);
+                            break;
+                        }
+                    }
+                    pthread_mutex_unlock(&actual->mutex_cola);
+                }
+            }
+            pthread_mutex_unlock(&mutex_lista_interfaces);
+            
+            if(interfaz_escrito != NULL){
+                sem_post(&interfaz_escrito->sem_espera_memoria);
+            }
+            else{
+                log_warning(logger, "Llegó ok de escritura para pid %d pero no se encontró su interfaz STDIN", pid_escrito);
+            }
+            break;
+
         default:
             log_warning(logger, "Mensaje desconocido de memoria\n");
             break;
@@ -65,4 +149,27 @@ void* hilo_escucha_memoria(void* args){
     }
 
     return NULL;
+}
+
+void pedir_lectura_a_memoria(int socket_memory, uint32_t pid, uint32_t dir, uint32_t tam){
+    t_buffer* buffer = buffer_create(sizeof(uint32_t) * 3);
+    buffer_add_uint32(buffer, pid);
+    buffer_add_uint32(buffer, dir);
+    buffer_add_uint32(buffer, tam);
+    
+    enviar_paquete(socket_memory, OP_LEER_MEMORIA, buffer);
+    buffer_destroy(buffer);
+}
+
+void solicitar_escritura_a_memoria(int socket_memory, uint32_t pid, uint32_t dir_logica, uint32_t tam, char* texto_a_escribir){
+    t_buffer* buffer = buffer_create(sizeof(uint32_t) * 3 + tam);
+
+    buffer_add_uint32(buffer, pid);
+    buffer_add_uint32(buffer, dir_logica);
+    buffer_add_uint32(buffer, tam);
+
+    buffer_add(buffer, texto_a_escribir, tam);
+
+    enviar_paquete(socket_memory, OP_ESCRIBIR_MEMORIA, buffer);
+    buffer_destroy(buffer);
 }

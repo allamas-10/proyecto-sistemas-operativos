@@ -122,6 +122,7 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
 
         if(pcb_actual == NULL){
             log_error(logger, "Error: La CPU devolvió un pid pero no lo teníamos registrado en EXEC");
+            buffer_destroy(buffer);
             continue;
         }
         else if(pcb_actual->pid != pid){
@@ -139,7 +140,7 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         case OP_STDOUT:
         {
 
-            manejar_retorno_proceso(pcb_actual, cod_op, logger, buffer);
+            manejar_retorno_proceso(pcb_actual, cod_op, logger, buffer, socket_memory);
 
             break;
         }
@@ -162,6 +163,7 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
 
             manejar_creacion_proceso_syscall(path, prioridad_nueva, socket_memory, logger);
             free(path);
+            buffer_destroy(buffer);
 
             log_info(logger, "## (%d) Solicitó syscall: INIT_PROC", pcb_actual->pid);
             meter_en_ready(pcb_actual, logger);
@@ -170,6 +172,7 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         }
         default:
             log_warning(logger, "Proceso desconocido");
+            buffer_destroy(buffer);
             break;
         }
         
@@ -201,7 +204,9 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
     t_interfaz_io* interfaz = malloc(sizeof(t_interfaz_io));
     interfaz->socket = socket;
     interfaz->tipo = tipo;
+    interfaz->dato_compartido = NULL;
     interfaz->procesos_bloqueados = list_create();
+    sem_init(&interfaz->sem_espera_memoria, 0, 0);
     pthread_mutex_init(&interfaz->mutex_cola, NULL);
 
     pthread_mutex_lock(&mutex_lista_interfaces);
@@ -230,7 +235,34 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
             
             if(!list_is_empty(interfaz->procesos_bloqueados)){
                 t_peticion_io* siguiente_peticion = list_get(interfaz->procesos_bloqueados, 0);
-                enviar_peticion_a_io_externo(interfaz, siguiente_peticion);
+                enviar_peticion_a_io_externo(interfaz, siguiente_peticion, socket_memory);
+            }
+        }
+        else if(cod_op == OP_FIN_CON_DATOS){
+            pthread_mutex_lock(&interfaz->mutex_cola);
+            t_peticion_io* peticion_terminada = list_remove(interfaz->procesos_bloqueados, 0);
+            pthread_mutex_unlock(&interfaz->mutex_cola);
+
+            char* texto_ingresado = malloc(peticion_terminada->tam);
+            uint32_t size;
+            recv(socket, &size, sizeof(uint32_t), MSG_WAITALL);
+            t_buffer* buffer = buffer_create(size);
+            recv(socket, buffer->stream, size, MSG_WAITALL);
+
+            buffer_read(buffer, texto_ingresado, peticion_terminada->tam);
+
+            solicitar_escritura_a_memoria(socket_memory, peticion_terminada->pcb->pid, peticion_terminada->dir, peticion_terminada->tam, texto_ingresado);
+            sem_wait(&interfaz->sem_espera_memoria);
+            log_info(logger, "## (%d) finalizó IO y pasa a READY", peticion_terminada->pcb->pid);
+            
+            meter_en_ready(peticion_terminada->pcb, logger);
+            free(texto_ingresado);
+            free(peticion_terminada);
+            buffer_destroy(buffer);
+
+            if(!list_is_empty(interfaz->procesos_bloqueados)){
+                t_peticion_io* siguiente_peticion = list_get(interfaz->procesos_bloqueados, 0);
+                enviar_peticion_a_io_externo(interfaz, siguiente_peticion, socket_memory);
             }
         }
     }
@@ -239,7 +271,7 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
     list_remove_by_condition(lista_interfaces_conectadas, _es_la_interfaz);
     pthread_mutex_unlock(&mutex_lista_interfaces);
 
-    list_destroy(interfaz->procesos_bloqueados);
+    list_destroy_and_destroy_elements(interfaz->procesos_bloqueados, free);
     pthread_mutex_destroy(&interfaz->mutex_cola);
     free(interfaz);
 

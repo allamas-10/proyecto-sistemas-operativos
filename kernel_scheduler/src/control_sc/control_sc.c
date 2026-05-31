@@ -139,7 +139,7 @@ void manejar_creacion_proceso_syscall(char* path, uint32_t prioridad, int socket
     list_add(cola_NEW, nuevo_pcb);
     pthread_mutex_unlock(&mutex_NEW);
 
-    sem_post(&sem_procesos_ready);
+    sem_post(&sem_procesos_new);
 
     return;
 }
@@ -214,7 +214,6 @@ void* hilo_corto_plazo(void* args){
         buffer_add_uint32(buffer, pcb_a_ejecutar->pid);
         enviar_paquete(cpu_libre->socket, OP_PROCESO, buffer);
         buffer_destroy(buffer);
-        free(cpu_libre);
 
         if(strcmp(algoritmo, "RR") == 0){
             iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, valor_quantum, temp_args->log_sc);
@@ -270,6 +269,7 @@ void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_lo
     args->pid_a_monitorear = pcb->pid;
     args->valor_quantum = valor_quantum;
     args->log_sc = log_sc;
+    printf("La nueva CPU ES %d\n", args->fd_cpu);
 
     pthread_create(&thread_quantum, NULL, hilo_timer_quantum, args);
     pthread_detach(thread_quantum);
@@ -336,7 +336,7 @@ bool existe_en_lista(int socket, uint32_t pid){
     return encontrado != NULL;
 }
 
-void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer* buffer){
+void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer* buffer, int socket_memory){
     switch (motivo)
     {
     case OP_PROCESO_EXIT:
@@ -372,20 +372,20 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         if(motivo == OP_SLEEP){
             log_info(logger, "## (%d) - Solicitó syscall: SLEEP", pcb->pid);
             uint32_t tiempo = buffer_read_uint32(buffer);
-            bloquear_proceso_en_interfaz(pcb, tiempo, 0, 0, IO_SLEEP, logger);
+            bloquear_proceso_en_interfaz(pcb, tiempo, 0, 0, IO_SLEEP, logger, socket_memory);
 
         }
         else if(motivo == OP_STDIN){
             log_info(logger, "## (%d) - Solicitó syscall: STDIN", pcb->pid);
             uint32_t tam = buffer_read_uint32(buffer);
             uint32_t dir = buffer_read_uint32(buffer);
-            bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDIN, logger);
+            bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDIN, logger, socket_memory);
         }
         else{
             log_info(logger, "## (%d) - Solicitó syscall: STDOUT", pcb->pid);
             uint32_t dir = buffer_read_uint32(buffer);
             uint32_t tam = buffer_read_uint32(buffer);
-            bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDOUT, logger);
+            bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDOUT, logger, socket_memory);
         }
         
         buffer_destroy(buffer);
@@ -401,17 +401,19 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
 
 }
 
-void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger){
+void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger, int socket_memory){
     t_interfaz_io* interfaz = buscar_interfaz_por_tipo(tipo_buscado);
 
     if(interfaz == NULL){
         log_error(logger, "## Error: No hay ninguna interfaz de tipo %d conectada", tipo_buscado);
         return;
     }
+
     t_peticion_io* nueva_peticion = malloc(sizeof(t_peticion_io));
     nueva_peticion->pcb = pcb;
     nueva_peticion->tam = tam;
     nueva_peticion->tiempo = tiempo;
+    nueva_peticion->dir = dir;
 
     pthread_mutex_lock(&interfaz->mutex_cola);
     list_add(interfaz->procesos_bloqueados, nueva_peticion);
@@ -419,7 +421,7 @@ void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uin
     pthread_mutex_unlock(&interfaz->mutex_cola);
 
     if(cantidad_esperando == 1){
-        enviar_peticion_a_io_externo(interfaz, nueva_peticion);
+        enviar_peticion_a_io_externo(interfaz, nueva_peticion, socket_memory);
     }
     
     return;
@@ -453,28 +455,47 @@ t_interfaz_io* buscar_interfaz_por_tipo(io_tipo tipo_buscado){
 
 }
 
-void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* peticion){
+void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* peticion, int socket_memory){
 
     int socket_io = interfaz->socket;
     t_buffer* buffer;
     
-    if(interfaz->tipo == IO_STDOUT || interfaz->tipo == IO_STDOUT){
+    if(interfaz->tipo == IO_STDIN){
         
         //Se desarrollara despues cuando desarrollemos la comunicacion con la memoria
         buffer = buffer_create(sizeof(uint32_t) * 2);
         buffer_add_uint32(buffer, peticion->pcb->pid);
         buffer_add_uint32(buffer, peticion->tam);
+
+        enviar_paquete(socket_io, 0, buffer);
+        buffer_destroy(buffer);
         
+    }
+    else if(interfaz->tipo == IO_STDOUT){
+
+        pedir_lectura_a_memoria(socket_memory, peticion->pcb->pid, peticion->dir, peticion->tam);
+        sem_wait(&interfaz->sem_espera_memoria);
+
+        char* texto_leido = interfaz->dato_compartido;
+        buffer = buffer_create(sizeof(uint32_t) * 2 + peticion->tam);
+        buffer_add_uint32(buffer, peticion->pcb->pid);
+        buffer_add_uint32(buffer, peticion->tam);
+
+        buffer_add(buffer, texto_leido, peticion->tam);
+
+        enviar_paquete(interfaz->socket, 0, buffer);
+        free(texto_leido);
+        buffer_destroy(buffer);
+
     }
     else if(interfaz->tipo == IO_SLEEP){
         buffer = buffer_create(sizeof(uint32_t) * 2);
         buffer_add_uint32(buffer, peticion->pcb->pid);
         buffer_add_uint32(buffer, peticion->tiempo);
-        
-    }
 
-    enviar_paquete(socket_io, 0, buffer);
-    buffer_destroy(buffer);
+        enviar_paquete(socket_io, 0, buffer);
+        buffer_destroy(buffer);   
+    }
     return;
 }
 
