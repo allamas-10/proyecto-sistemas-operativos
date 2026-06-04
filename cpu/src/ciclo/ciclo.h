@@ -57,7 +57,7 @@ typedef struct {
     void*    ptr;
     uint32_t tamanio;
 } t_registro_ref;
-
+// Función auxiliar: resuelve el puntero y tamaño de un registro por nombre
 t_registro_ref obtener_registro(t_registros* regs, char* nombre); // Obtener el valor de dentro del registro
 
 
