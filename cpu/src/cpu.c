@@ -62,12 +62,37 @@ int main(int argc, char *argv[]) {
 
         log_info(logger, "## CPU %s recibió PID %u para ejecutar", cpu_id, pid);
 
-        // Inicializar registros en cero para este proceso
+        
         t_registros regs;
-        registros_inicializar_cero(&regs);
-
+        
+        pedir_contexto(fd_memory,pid,regs);
         // Arrancar el ciclo de instrucción
-        ciclo_instruccion(pid, &regs, fd_memory, fd_scheduler);
+        t_motivo_salida motivo = ciclo_instruccion(pid, &regs, fd_memory, fd_scheduler);
+        actualizar_contexto(fd_memory,pid,regs);
+
+        // Aviso scheduler
+        switch (motivo) {
+             case MOTIVO_INTERRUPCION:
+                t_buffer* buf = buffer_create(sizeof(uint32_t));
+                buffer_add_uint32(buf, pid);
+                enviar_paquete(fd_scheduler, OP_PROCESO_INTERRUPTED, buf);
+                buffer_destroy(buf);
+        break;
+            case MOTIVO_SYSCALL:
+                t_buffer* buf = buffer_create(sizeof(uint32_t));
+                buffer_add_uint32(buf, pid);
+                enviar_paquete(fd_scheduler, OP_PROCESO_INTERRUPTED, buf);
+                buffer_destroy(buf);
+        break;
+            case MOTIVO_EXIT:
+                t_buffer* buf = buffer_create(sizeof(uint32_t));
+                buffer_add_uint32(buf, pid);
+                enviar_paquete(fd_scheduler, OP_PROCESO_EXIT, buf);
+                buffer_destroy(buf);
+        break;
+}
+
+        
     }
 
     close(fd_scheduler);
