@@ -25,6 +25,8 @@ typedef enum{
     OP_SLEEP,
     OP_STDOUT,
     OP_STDIN,  
+    OP_MEM_ALLOC,
+    OP_MEM_FREE,
     OP_IO,
     OP_FIN,
     OP_FINALIZACION_PROCESO,
