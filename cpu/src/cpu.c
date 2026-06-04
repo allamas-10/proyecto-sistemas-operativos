@@ -82,7 +82,43 @@ int main(int argc, char *argv[]) {
             case MOTIVO_SYSCALL: {
                 t_buffer* buf = buffer_create(sizeof(uint32_t));
                 buffer_add_uint32(buf, pid);
-                enviar_paquete(fd_scheduler, OP_PROCESO_INTERRUPTED, buf);
+                // Buffer creado
+                switch (resultado.inst.tipo) 
+                    {
+                    case SLEEP: {
+                    // params[0] = tiempo
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
+                        enviar_paquete(fd_scheduler, OP_SLEEP, buf);
+                        break;
+                                }
+                    case STDOUT: {
+                        t_registro_ref ref_dir = obtener_registro(&regs, resultado.inst.params[0]);
+                        t_registro_ref ref_tam = obtener_registro(&regs, resultado.inst.params[1]);
+                        uint32_t direccion = 0, tamanio = 0;
+                        memcpy(&direccion, ref_dir.ptr, ref_dir.tamanio);
+                        memcpy(&tamanio, ref_tam.ptr, ref_tam.tamanio);
+                        buffer_add_uint32(buf,(uint32_t)atoi(resultado.inst.params[0]));
+                        buffer_add_uint32(buf,(uint32_t)atoi(resultado.inst.params[1]));
+                        enviar_paquete(fd_scheduler,OP_STDOUT, buf);
+                        break;
+                                 }
+                    case STDIN: {
+                        t_registro_ref ref_dir = obtener_registro(&regs, resultado.inst.params[0]);
+                        t_registro_ref ref_tam = obtener_registro(&regs, resultado.inst.params[1]);
+                        uint32_t direccion = 0, tamanio = 0;
+                        memcpy(&direccion, ref_dir.ptr, ref_dir.tamanio);
+                        memcpy(&tamanio, ref_tam.ptr, ref_tam.tamanio);
+                        buffer_add_uint32(buf,(uint32_t)atoi(resultado.inst.params[0]));
+                        buffer_add_uint32(buf,(uint32_t)atoi(resultado.inst.params[1]));
+                        enviar_paquete(fd_scheduler,OP_STDIN, buf);
+                        break;
+                                 }
+                                 
+
+                    }
+
+        
+                
                 buffer_destroy(buf);
             break;
             }
@@ -93,10 +129,9 @@ int main(int argc, char *argv[]) {
                 buffer_destroy(buf);
             break;
             }
-}
-
-        
+        }
     }
+
 
     close(fd_scheduler);
     close(fd_memory);

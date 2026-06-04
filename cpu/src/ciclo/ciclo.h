@@ -53,6 +53,14 @@ typedef struct {
 } t_resultado_ciclo;
 
 
+typedef struct {
+    void*    ptr;
+    uint32_t tamanio;
+} t_registro_ref;
+
+t_registro_ref obtener_registro(t_registros* regs, char* nombre); // Obtener el valor de dentro del registro
+
+
 char*               fetch(uint32_t pid, t_registros* regs, int fd_memory);
 t_instruccion       decode(char* linea);
 t_resultado_execute execute(t_instruccion inst, t_registros* regs);
