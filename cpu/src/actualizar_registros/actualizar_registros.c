@@ -27,3 +27,25 @@ int pedir_contexto (int fd_memory, uint32_t pid,t_registros* regs)
     
 
 }
+
+//enviar registros actualizados
+
+int actualizar_contexto(int fd_memory, uint32_t pid, t_registros* regs)
+{
+     t_buffer* buffer = buffer_create(sizeof(t_registros));
+    buffer_add(buffer, regs, sizeof(t_registros));
+    // Cargo todo
+
+    log_info(logger, "## PID: %u - Enviar Contexto - PC: %u", pid, regs->PC);
+    enviar_cod_op(fd_memory,OP_CPU_ACTUALIZA_CONTEXTO);
+    enviar_uint32(fd_memory,pid);
+
+    send(fd_memory, buffer->stream, sizeof(t_registros), MSG_WAITALL); // lo mando 
+    buffer_destroy(buffer);
+
+    // Después de mandar, recibir el ACK
+    int32_t ack;
+    recv(fd_memory, &ack, sizeof(int32_t), MSG_WAITALL);
+ 
+    return 0;
+}
