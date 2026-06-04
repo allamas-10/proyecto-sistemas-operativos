@@ -208,43 +208,40 @@ t_resultado_execute execute(t_instruccion inst, t_registros* regs)
  
 // Función de ciclo de instrucción
  
-void ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_scheduler)
+t_motivo_salida ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_scheduler)
 {
     while (1) {
         // Fetch
         char* linea = fetch(pid, regs, fd_memory);
- 
+
         // Decode
         t_instruccion inst = decode(linea);
         free(linea);
- 
+
         // Execute
         t_resultado_execute resultado = execute(inst, regs);
- 
+
         // Liberar params (strdup en decode)
         for (int i = 0; i < inst.num_params; i++) {
             free(inst.params[i]);
         }
- 
+
         // Actualizar PC si la instrucción no lo modificó
         if (resultado != CONTINUAR_SIN_PC) {
             regs->PC++;
         }
- 
+
         // Check Interrupt
         if (check_interrupt(fd_scheduler)) {
             log_info(logger, "## Interrupción recibida");
-            // Devolver al scheduler con motivo INTERRUPTED
-            t_buffer* buf = buffer_create(sizeof(uint32_t));
-            buffer_add_uint32(buf, pid);
-            enviar_paquete(fd_scheduler, OP_PROCESO_INTERRUPTED, buf);
-            buffer_destroy(buf);
-            break;
+            return MOTIVO_INTERRUPCION;
         }
- 
+
         // Manejar syscalls y exit
         if (resultado == SYSCALL || resultado == ERROR) {
-            break;
+            if (inst.tipo == (t_tipo_instruccion)EXIT) {  //asi para que el exit no falle
+            return MOTIVO_SYSCALL;
         }
     }
+}
 }
