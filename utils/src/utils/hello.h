@@ -36,7 +36,9 @@ typedef enum{
     OP_NOTIF_BSOD,
     OP_FETCH_INSTRUCCION, // CPU -> Kernel Memory: hacer el fetch,
     //CPU -> Kernel_Scheduler: creacion de nuevo proceso
-    OP_INIT_PROC
+    OP_INIT_PROC,
+    OP_CPU_PIDE_CONTEXTO, // CPU -> Kernel Memory: pide el contexto de ejecución a Memory (Registros,PC)
+    OP_CPU_ACTUALIZA_CONTEXTO // CPU -> Kernel memory: le devuelve a Memory el contexto de ejecución actualizado 
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */
