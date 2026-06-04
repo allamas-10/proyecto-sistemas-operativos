@@ -86,7 +86,6 @@ int main(int argc, char *argv[]) {
                 switch (resultado.inst.tipo) 
                     {
                     case SLEEP: {
-                    // params[0] = tiempo
                         buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
                         enviar_paquete(fd_scheduler, OP_SLEEP, buf);
                         break;
@@ -97,8 +96,8 @@ int main(int argc, char *argv[]) {
                         uint32_t direccion = 0, tamanio = 0;
                         memcpy(&direccion, ref_dir.ptr, ref_dir.tamanio);
                         memcpy(&tamanio, ref_tam.ptr, ref_tam.tamanio);
-                        buffer_add_uint32(buf,(uint32_t)atoi(resultado.inst.params[0]));
-                        buffer_add_uint32(buf,(uint32_t)atoi(resultado.inst.params[1]));
+                        buffer_add_uint32(buf,direccion);
+                        buffer_add_uint32(buf,tamanio);
                         enviar_paquete(fd_scheduler,OP_STDOUT, buf);
                         break;
                                  }
@@ -108,13 +107,44 @@ int main(int argc, char *argv[]) {
                         uint32_t direccion = 0, tamanio = 0;
                         memcpy(&direccion, ref_dir.ptr, ref_dir.tamanio);
                         memcpy(&tamanio, ref_tam.ptr, ref_tam.tamanio);
-                        buffer_add_uint32(buf,(uint32_t)atoi(resultado.inst.params[0]));
-                        buffer_add_uint32(buf,(uint32_t)atoi(resultado.inst.params[1]));
+                        buffer_add_uint32(buf,direccion);
+                        buffer_add_uint32(buf,tamanio);
                         enviar_paquete(fd_scheduler,OP_STDIN, buf);
                         break;
                                  }
-                                 
-
+                    case MUTEX_CREATE: {
+                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]);
+                        enviar_paquete(fd_scheduler,OP_MUTEX_CREATE, buf);
+                        break;
+                                        }
+                    case MUTEX_LOCK: {
+                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]);
+                        enviar_paquete(fd_scheduler,OP_MUTEX_LOCK, buf);
+                        break;
+                                        }
+                    case MUTEX_UNLOCK: {
+                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]);
+                        enviar_paquete(fd_scheduler,OP_MUTEX_UNLOCK, buf);
+                        break;
+                                        }
+                    case MEM_ALLOC: {
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[1]));
+                        enviar_paquete(fd_scheduler,OP_MEM_ALLOC, buf);
+                        break;
+                                    }
+                    case MEM_FREE: {
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
+                        enviar_paquete(fd_scheduler,OP_MEM_FREE, buf);
+                        break;
+                                    }
+                    case INIT_PROC: {
+                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]); // archivo
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[1])); // prioridad
+                        enviar_paquete(fd_scheduler, OP_INIT_PROC, buf);
+                        break;
+                                    }
+                    default:
                     }
 
         
