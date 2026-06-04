@@ -208,7 +208,7 @@ t_resultado_execute execute(t_instruccion inst, t_registros* regs)
  
 // Función de ciclo de instrucción
  
-t_motivo_salida ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_scheduler)
+t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_scheduler)
 {
     while (1) {
         // Fetch
@@ -234,14 +234,22 @@ t_motivo_salida ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory
         // Check Interrupt
         if (check_interrupt(fd_scheduler)) {
             log_info(logger, "## Interrupción recibida");
-            return MOTIVO_INTERRUPCION;
+            t_resultado_ciclo resultado_ciclo;
+            resultado_ciclo.motivo = MOTIVO_INTERRUPCION;
+            resultado_ciclo.inst = inst;
+             return resultado_ciclo;
         }
 
         // Manejar syscalls y exit
         if (resultado == SYSCALL || resultado == ERROR) {
-            if (inst.tipo == (t_tipo_instruccion)EXIT) {  //asi para que el exit no falle
-            return MOTIVO_SYSCALL;
+            t_resultado_ciclo resultado_ciclo;
+            resultado_ciclo.inst = inst;
+        if (inst.tipo == (t_tipo_instruccion)EXIT) {
+            resultado_ciclo.motivo = MOTIVO_EXIT;
+        } else {
+            resultado_ciclo.motivo = MOTIVO_SYSCALL;
+        }
+        return resultado_ciclo;
         }
     }
-}
 }

@@ -47,11 +47,15 @@ typedef enum {
     MOTIVO_EXIT
 } t_motivo_salida;
 
+typedef struct {
+    t_motivo_salida motivo;
+    t_instruccion   inst;
+} t_resultado_ciclo;
 
 
 char*               fetch(uint32_t pid, t_registros* regs, int fd_memory);
 t_instruccion       decode(char* linea);
 t_resultado_execute execute(t_instruccion inst, t_registros* regs);
 int                 check_interrupt(int fd_scheduler);
-t_motivo_salida                ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_scheduler);
+t_resultado_ciclo   ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_scheduler);
 #endif

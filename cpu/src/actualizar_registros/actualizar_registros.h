@@ -3,6 +3,7 @@
 
 #include <utils/protocolos.h>
 #include <stdint.h>
+#include <commons/log.h>
 
 extern t_log* logger;
 
