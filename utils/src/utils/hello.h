@@ -47,7 +47,11 @@ typedef enum{
     OP_OK_ESCRITURA,
     // Kernel scheduler -> kernel memory: operacion para leer y mandar bytes para mostrarlo por IO
     OP_LEER_MEMORIA,
-    OP_FETCH_INSTRUCCION // CPU -> Kernel Memory: hacer el fetch
+    OP_FETCH_INSTRUCCION, // CPU -> Kernel Memory: hacer el fetch
+    OP_MS_LEER,           // CPU -> Memory Stick: {dir_fisica uint32, tam uint32} -> responde bytes
+    OP_MS_ESCRIBIR,       // CPU -> Memory Stick: {dir_fisica uint32, tam uint32, datos} -> responde OP_MS_OK_ESCRITURA
+    OP_MS_OK_ESCRITURA,   // Memory Stick -> CPU: confirmacion de escritura exitosa
+    OP_OK                 // confirmacion generica de conexion aceptada
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */
