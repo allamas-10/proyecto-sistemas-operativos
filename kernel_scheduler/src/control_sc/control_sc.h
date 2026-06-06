@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include <semaphore.h>
 #include <pthread.h>
-#include <string.h>
+#include <commons/string.h>
 
 extern t_list* cola_NEW;
 extern t_list* cola_READY;
@@ -35,12 +35,15 @@ extern sem_t sem_procesos_ready;
 extern sem_t sem_cpus_libres;
 extern sem_t sem_procesos_exit;
 
+extern char* algoritmo_global;
+
 typedef enum { NEW, READY, EXEC, BLOCK, EXIT, SUSP_READY, SUSP_BLOCK } t_estado;
 
 typedef struct{
     uint32_t pid;
     t_estado estado;
-    uint32_t prioridad;
+    uint32_t prioridad_original;
+    uint32_t prioridad_actual;
 } t_pcb;
 
 extern t_pcb* pcb_en_exe;
@@ -50,6 +53,13 @@ typedef struct{
     uint32_t id;
     int socket;
 } t_cpu;
+
+typedef struct{
+    int nivel_prioridad;
+    char* algoritmo;
+    t_list* procesos;
+    pthread_mutex_t mutex_cola;
+} t_cola_ready;
 typedef struct{
     t_log* log_sc;
     t_config* config_sc;
@@ -94,6 +104,7 @@ bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc);
 void finalizar_sc(t_config** config_sc, t_log** log_sc, int fd_escucha, int fd_kernelmemory);
 t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger);
 void iniciar_planificador();
+void iniciar_estructuras(t_config* config_sc);
 void crear_proceso_inicial(char* path_inicial, int fd_kernelmemory, t_log* logger);
 void manejar_creacion_proceso_syscall(char* path, uint32_t prioridad, int socket_memory, t_log* logger);
 

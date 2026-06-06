@@ -165,7 +165,7 @@ const char *km_fetch_instruccion_linea(uint32_t pid, uint32_t pc, t_log *logger)
     return linea;
 }
 
-void km_actualizar_contexto_desde_pcb(t_pcb *pcb, t_log *logger) {
+/*void km_actualizar_contexto_desde_pcb(t_pcb *pcb, t_log *logger) {
     if (pcb == NULL) {
         return;
     }
@@ -176,7 +176,7 @@ void km_actualizar_contexto_desde_pcb(t_pcb *pcb, t_log *logger) {
     }
     //ctx_actualizar_registros(ctx, pcb->registros);
     log_info(logger, "## Contexto pid=%u actualizado desde CPU (PC=%u)", pcb->pid, ctx->registros.PC);
-}
+}*/
 
 void km_set_instruction_delay_ms(uint32_t delay_ms) {
     g_instruction_delay_ms = delay_ms;

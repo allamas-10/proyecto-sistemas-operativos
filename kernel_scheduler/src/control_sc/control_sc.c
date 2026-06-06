@@ -6,6 +6,7 @@ t_list* lista_cpus;
 t_list* lista_ejecuciones;
 t_list* lista_interfaces_conectadas;
 t_list* lista_global_mutex;
+t_list* lista_colas_multinivel;
 
 pthread_mutex_t mutex_NEW;
 pthread_mutex_t mutex_READY;
@@ -25,6 +26,7 @@ t_pcb* pcb_en_exe = NULL;
 pthread_mutex_t mutex_EXEC;
 
 uint32_t pid_global = 1;
+char* algoritmo_global;
 
 bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc){
 
@@ -59,11 +61,37 @@ bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc){
     return true;
 }
 
+void iniciar_estructuras(t_config* config_sc){
+
+    if(strcmp(algoritmo_global, "CMN") == 0){
+        lista_colas_multinivel = list_create();
+        char** algoritmos_por_cola = config_get_array_value(config_sc, "QUEUES_ALGORITHMS");
+        int i = 0;
+
+        while(algoritmos_por_cola[i] != NULL){
+            t_cola_ready* nueva_cola = malloc(sizeof(t_cola_ready));
+            nueva_cola->nivel_prioridad = i;
+            nueva_cola->algoritmo = strdup(algoritmos_por_cola[i]);
+            nueva_cola->procesos = list_create();
+            pthread_mutex_init(&nueva_cola->mutex_cola, NULL);
+
+            list_add(lista_colas_multinivel, nueva_cola);
+            i++;
+        }
+        string_array_destroy(algoritmos_por_cola);
+    }
+    else{
+        cola_READY = list_create();
+        pthread_mutex_init(&mutex_READY, NULL);
+    }
+    return;
+}
+
 t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
 
   t_pcb* pcb = malloc(sizeof(t_pcb));
   pcb->pid = pid;
-  pcb->prioridad = prioridad;
+  pcb->prioridad_original = prioridad;
   pcb->estado = NEW;
 
   log_info(logger, "## (%d) Se crea el proceso en Estado: NEW", pcb->pid);
@@ -84,7 +112,6 @@ void iniciar_planificador(){
     
     //Se inician las listas
     cola_NEW = list_create();
-    cola_READY = list_create();
     cola_EXIT = list_create();
     lista_cpus = list_create();
     lista_ejecuciones = list_create();
@@ -93,7 +120,6 @@ void iniciar_planificador(){
 
     //Se inician los mutex
     pthread_mutex_init(&mutex_NEW, NULL);
-    pthread_mutex_init(&mutex_READY, NULL);
     pthread_mutex_init(&mutex_EXIT, NULL);
     pthread_mutex_init(&mutex_EXEC, NULL);
     pthread_mutex_init(&mutex_lista_cpus, NULL);
@@ -188,10 +214,10 @@ void* hilo_largo_plazo(void* args){
 void* hilo_corto_plazo(void* args){
 
     corto_plazo_args* temp_args = (corto_plazo_args*) args;
-    char* algoritmo = config_get_string_value(temp_args->config_sc, "PLANIFICATION_ALGORITHM");
+    
     int valor_quantum = 0;
 
-    if(strcmp(algoritmo, "RR") == 0){
+    if(strcmp(algoritmo_global, "RR") == 0 || strcmp(algoritmo_global, "CMN") == 0){
         valor_quantum = config_get_int_value(temp_args->config_sc, "RR_QUANTUM");
     }
 
@@ -201,7 +227,7 @@ void* hilo_corto_plazo(void* args){
 
         sem_wait(&sem_cpus_libres);
 
-        t_pcb* pcb_a_ejecutar = planificar_segun_algoritmo(algoritmo);
+        t_pcb* pcb_a_ejecutar = planificar_segun_algoritmo(algoritmo_global);
 
         pcb_a_ejecutar->estado = EXEC;
 
@@ -215,7 +241,7 @@ void* hilo_corto_plazo(void* args){
         enviar_paquete(cpu_libre->socket, OP_PROCESO, buffer);
         buffer_destroy(buffer);
 
-        if(strcmp(algoritmo, "RR") == 0){
+        if(strcmp(algoritmo_global, "RR") == 0){
             iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, valor_quantum, temp_args->log_sc);
         }
     }
@@ -462,7 +488,6 @@ void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* petici
     
     if(interfaz->tipo == IO_STDIN){
         
-        //Se desarrollara despues cuando desarrollemos la comunicacion con la memoria
         buffer = buffer_create(sizeof(uint32_t) * 2);
         buffer_add_uint32(buffer, peticion->pcb->pid);
         buffer_add_uint32(buffer, peticion->tam);
@@ -546,11 +571,29 @@ void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log*
             pcb->estado = BLOCK;
             list_add(mutex->bloqueados, pcb);
             log_info(logger, "## (%d) - Bloqueado por mutex %s", pcb->pid, mutex->nombre);
+
+            if(pcb->prioridad_actual < mutex->duenio->prioridad_actual){
+                int prioridad_anterior = mutex->duenio->prioridad_actual;
+                mutex->duenio->prioridad_actual = pcb->prioridad_actual;
+
+                log_info(logger, "## %d Cambio de prioridad: %d - %d", mutex->duenio->pid, prioridad_anterior, mutex->duenio->prioridad_actual);
+            }
         }
     }
     else if(operacion == OP_MUTEX_UNLOCK){
         log_info(logger, "## (%d) - Solicitó syscall: MUTEX_UNLOCK", pcb->pid);
         log_info(logger, "## (%d) Libera el Mutex %s", pcb->pid, mutex->nombre);
+
+        if(pcb->prioridad_actual != pcb->prioridad_original){
+            int prioridad_anterior = pcb->prioridad_actual;
+            pcb->prioridad_actual = pcb->prioridad_original;
+
+            log_info(logger, "## %d Cambio de prioridad: %d - %d", pcb->pid, prioridad_anterior, pcb->prioridad_actual);
+
+            if(strcmp(algoritmo_global, "CMN") == 0){
+                actualizar_en_colas_ready(mutex->duenio);
+            }
+        }
 
         if(!list_is_empty(mutex->bloqueados)){
             t_pcb* pcb_desbloqueado = list_remove(mutex->bloqueados, 0);
@@ -602,9 +645,21 @@ void meter_en_ready(t_pcb* pcb, t_log* logger){
     pcb->estado = READY;
     log_info(logger, "## (%d) Pasa del estado %s al estado READY", pcb->pid, estado_anterior);
 
-    pthread_mutex_lock(&mutex_READY);
-    list_add(cola_READY, pcb);
-    pthread_mutex_unlock(&mutex_READY);
+    if(strcmp(algoritmo_global, "CMN") == 0){
+        t_cola_ready* cola_destino = list_get(lista_colas_multinivel, pcb->prioridad_actual);
+
+        pthread_mutex_lock(&cola_destino->mutex_cola);
+        list_add(cola_destino->procesos, pcb);
+        pthread_mutex_unlock(&cola_destino->mutex_cola);
+        log_info(logger, "## %d Pasa a READY en la cola %d", pcb->pid, cola_destino->nivel_prioridad);
+    }
+    else{
+
+        pthread_mutex_lock(&mutex_READY);
+        list_add(cola_READY, pcb);
+        pthread_mutex_unlock(&mutex_READY);
+        
+    }
     sem_post(&sem_procesos_ready);
     
     return;
