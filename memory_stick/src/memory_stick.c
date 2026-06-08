@@ -76,6 +76,15 @@ void conectar_a_kernel_memory(uint32_t memoria_bytes) {
         exit(EXIT_FAILURE);
     }
 
+    // Le informamos en qué puerto escuchamos peticiones de datos
+    uint32_t listen_port = (uint32_t)config_get_int_value(config, "LISTEN_PORT");
+    if (enviar_uint32(socket_kernel_memory, listen_port) != 0) {
+        log_error(logger, "No se pudo enviar listen_port a Kernel Memory");
+        close(socket_kernel_memory);
+        terminar_programa();
+        exit(EXIT_FAILURE);
+    }
+
     // Log obligatorio del enunciado
     log_info(logger, "## Conectado a Kernel Memory");
 }

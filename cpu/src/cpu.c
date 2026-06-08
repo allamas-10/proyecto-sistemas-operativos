@@ -84,12 +84,12 @@ int main(int argc, char *argv[]) {
             break;
             }
             case MOTIVO_SYSCALL: {
-                t_buffer* buf = buffer_create(sizeof(uint32_t));
-                buffer_add_uint32(buf, pid);
-                // Buffer creado
-                switch (resultado.inst.tipo) 
+                t_buffer* buf = NULL;
+                switch (resultado.inst.tipo)
                     {
                     case SLEEP: {
+                        buf = buffer_create(sizeof(uint32_t) * 2);
+                        buffer_add_uint32(buf, pid);
                         buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
                         enviar_paquete(fd_scheduler, OP_SLEEP, buf);
                         break;
@@ -100,9 +100,11 @@ int main(int argc, char *argv[]) {
                         uint32_t direccion = 0, tamanio = 0;
                         memcpy(&direccion, ref_dir.ptr, ref_dir.tamanio);
                         memcpy(&tamanio, ref_tam.ptr, ref_tam.tamanio);
-                        buffer_add_uint32(buf,direccion);
-                        buffer_add_uint32(buf,tamanio);
-                        enviar_paquete(fd_scheduler,OP_STDOUT, buf);
+                        buf = buffer_create(sizeof(uint32_t) * 3);
+                        buffer_add_uint32(buf, pid);
+                        buffer_add_uint32(buf, direccion);
+                        buffer_add_uint32(buf, tamanio);
+                        enviar_paquete(fd_scheduler, OP_STDOUT, buf);
                         break;
                                  }
                     case STDIN: {
@@ -111,49 +113,67 @@ int main(int argc, char *argv[]) {
                         uint32_t direccion = 0, tamanio = 0;
                         memcpy(&direccion, ref_dir.ptr, ref_dir.tamanio);
                         memcpy(&tamanio, ref_tam.ptr, ref_tam.tamanio);
-                        buffer_add_uint32(buf,direccion);
-                        buffer_add_uint32(buf,tamanio);
-                        enviar_paquete(fd_scheduler,OP_STDIN, buf);
+                        buf = buffer_create(sizeof(uint32_t) * 3);
+                        buffer_add_uint32(buf, pid);
+                        buffer_add_uint32(buf, direccion);
+                        buffer_add_uint32(buf, tamanio);
+                        enviar_paquete(fd_scheduler, OP_STDIN, buf);
                         break;
                                  }
                     case MUTEX_CREATE: {
-                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]);
-                        enviar_paquete(fd_scheduler,OP_MUTEX_CREATE, buf);
+                        uint32_t slen = strlen(resultado.inst.params[0]);
+                        buf = buffer_create(sizeof(uint32_t) * 2 + slen);
+                        buffer_add_uint32(buf, pid);
+                        buffer_add_string(buf, slen, resultado.inst.params[0]);
+                        enviar_paquete(fd_scheduler, OP_MUTEX_CREATE, buf);
                         break;
                                         }
                     case MUTEX_LOCK: {
-                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]);
-                        enviar_paquete(fd_scheduler,OP_MUTEX_LOCK, buf);
+                        uint32_t slen = strlen(resultado.inst.params[0]);
+                        buf = buffer_create(sizeof(uint32_t) * 2 + slen);
+                        buffer_add_uint32(buf, pid);
+                        buffer_add_string(buf, slen, resultado.inst.params[0]);
+                        enviar_paquete(fd_scheduler, OP_MUTEX_LOCK, buf);
                         break;
                                         }
                     case MUTEX_UNLOCK: {
-                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]);
-                        enviar_paquete(fd_scheduler,OP_MUTEX_UNLOCK, buf);
+                        uint32_t slen = strlen(resultado.inst.params[0]);
+                        buf = buffer_create(sizeof(uint32_t) * 2 + slen);
+                        buffer_add_uint32(buf, pid);
+                        buffer_add_string(buf, slen, resultado.inst.params[0]);
+                        enviar_paquete(fd_scheduler, OP_MUTEX_UNLOCK, buf);
                         break;
                                         }
                     case MEM_ALLOC: {
+                        buf = buffer_create(sizeof(uint32_t) * 3);
+                        buffer_add_uint32(buf, pid);
                         buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
                         buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[1]));
-                        enviar_paquete(fd_scheduler,OP_MEM_ALLOC, buf);
+                        enviar_paquete(fd_scheduler, OP_MEM_ALLOC, buf);
                         break;
                                     }
                     case MEM_FREE: {
+                        buf = buffer_create(sizeof(uint32_t) * 2);
+                        buffer_add_uint32(buf, pid);
                         buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
-                        enviar_paquete(fd_scheduler,OP_MEM_FREE, buf);
+                        enviar_paquete(fd_scheduler, OP_MEM_FREE, buf);
                         break;
                                     }
                     case INIT_PROC: {
-                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]); // archivo
-                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[1])); // prioridad
+                        uint32_t slen = strlen(resultado.inst.params[0]);
+                        buf = buffer_create(sizeof(uint32_t) * 3 + slen);
+                        buffer_add_uint32(buf, pid);
+                        buffer_add_string(buf, slen, resultado.inst.params[0]);
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[1]));
                         enviar_paquete(fd_scheduler, OP_INIT_PROC, buf);
                         break;
                                     }
                     default:
+                        buf = buffer_create(sizeof(uint32_t));
+                        buffer_add_uint32(buf, pid);
                     }
 
-        
-                
-                buffer_destroy(buf);
+                if (buf != NULL) buffer_destroy(buf);
             break;
             }
             case MOTIVO_EXIT: {
@@ -164,6 +184,8 @@ int main(int argc, char *argv[]) {
             break;
             }
         }
+        // ciclo_instruccion deja los params sin liberar para que el caller los use
+        for (int i = 0; i < resultado.inst.num_params; i++) free(resultado.inst.params[i]);
     }
 
 

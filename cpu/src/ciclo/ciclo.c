@@ -217,11 +217,6 @@ t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memo
         // Execute
         t_resultado_execute resultado = execute(inst, regs);
 
-        // Liberar params (strdup en decode)
-        for (int i = 0; i < inst.num_params; i++) {
-            free(inst.params[i]);
-        }
-
         // Actualizar PC si la instrucción no lo modificó
         if (resultado != CONTINUAR_SIN_PC) {
             regs->PC++;
@@ -233,19 +228,26 @@ t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memo
             t_resultado_ciclo resultado_ciclo;
             resultado_ciclo.motivo = MOTIVO_INTERRUPCION;
             resultado_ciclo.inst = inst;
-             return resultado_ciclo;
+            // Caller es responsable de liberar inst.params
+            return resultado_ciclo;
         }
 
-        // Manejar syscalls y exit
+        // Manejar syscalls y exit: retornar inst con params intactos para que el caller los use
         if (resultado == SYSCALL || resultado == ERROR) {
             t_resultado_ciclo resultado_ciclo;
             resultado_ciclo.inst = inst;
-        if (inst.tipo == (t_tipo_instruccion)EXIT) {
-            resultado_ciclo.motivo = MOTIVO_EXIT;
-        } else {
-            resultado_ciclo.motivo = MOTIVO_SYSCALL;
+            if (inst.tipo == (t_tipo_instruccion)EXIT) {
+                resultado_ciclo.motivo = MOTIVO_EXIT;
+            } else {
+                resultado_ciclo.motivo = MOTIVO_SYSCALL;
+            }
+            // Caller es responsable de liberar inst.params
+            return resultado_ciclo;
         }
-        return resultado_ciclo;
+
+        // Solo liberar params cuando continuamos el ciclo (no retornamos al caller)
+        for (int i = 0; i < inst.num_params; i++) {
+            free(inst.params[i]);
         }
     }
 }

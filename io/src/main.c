@@ -32,18 +32,23 @@ int main(int argc, char *argv[])
 
     while (1)
     {
-        
+        /* El KS envía usando enviar_paquete: [op_code][uint32 payload_size][payload].
+         * Consumimos el header antes de delegar al handler. */
+        op_code op;
+        uint32_t pkt_size;
+        if (recv(socket_ks, &op,       sizeof(op_code),  MSG_WAITALL) <= 0) break;
+        if (recv(socket_ks, &pkt_size, sizeof(uint32_t), MSG_WAITALL) <= 0) break;
+
         switch (tipo)
         {
         case IO_SLEEP:
-        ejecutar_sleep(socket_ks, logger);
-        
+            ejecutar_sleep(socket_ks, logger);
             break;
         case IO_STDIN:
-        ejecutar_stdin(socket_ks,logger);
+            ejecutar_stdin(socket_ks, logger);
             break;
         case IO_STDOUT:
-        ejecutar_stdout(socket_ks,logger);
+            ejecutar_stdout(socket_ks, logger);
             break;
         }
     }

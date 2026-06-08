@@ -3,6 +3,7 @@
 
 #include "config/config.h"
 #include <commons/log.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <utils/protocolos.h>
 
@@ -31,6 +32,9 @@ t_ctx *km_procesar_solicitud_crear_contexto_desde_scheduler(uint32_t pid, const 
 
 /** Devuelve la línea de pseudocódigo en `pc` o NULL si está fuera de rango. */
 const char *km_fetch_instruccion_linea(uint32_t pid, uint32_t pc, t_log *logger);
+
+/** Actualiza los registros del contexto de un proceso. Retorna true si el PID existe. */
+bool km_actualizar_registros_contexto(uint32_t pid, t_registros regs, t_log *logger);
 
 /** Sincroniza los registros del `t_ctx` con los del PCB recibido desde la CPU. */
 //void km_actualizar_contexto_desde_pcb(t_pcb *pcb, t_log *logger);
