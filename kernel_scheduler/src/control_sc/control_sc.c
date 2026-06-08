@@ -577,6 +577,9 @@ void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log*
                 mutex->duenio->prioridad_actual = pcb->prioridad_actual;
 
                 log_info(logger, "## %d Cambio de prioridad: %d - %d", mutex->duenio->pid, prioridad_anterior, mutex->duenio->prioridad_actual);
+                if(strcmp(algoritmo_global, "CMN") == 0){
+                    actualizar_en_colas_ready(mutex->duenio);
+                }
             }
         }
     }
@@ -662,6 +665,40 @@ void meter_en_ready(t_pcb* pcb, t_log* logger){
     }
     sem_post(&sem_procesos_ready);
     
+    return;
+}
+
+void actualizar_en_colas_ready(t_pcb* pcb){
+    bool lo_encontramos = false;
+
+    for(int i = 0; i < list_size(lista_colas_multinivel); i++){
+        t_cola_ready* cola_actual = list_get(lista_colas_multinivel, i);
+        pthread_mutex_lock(&cola_actual->mutex_cola);
+
+        for(int j = 0; j < list_size(cola_actual->procesos); j++){
+            t_pcb* pcb_en_cola = list_get(cola_actual->procesos, j);
+
+            if(pcb->pid == pcb_en_cola->pid){
+                list_remove(cola_actual->procesos, j);
+                lo_encontramos = true;
+                pthread_mutex_unlock(&cola_actual->mutex_cola);
+                break;
+            }
+        }
+
+        if(lo_encontramos){
+            break;
+        }
+        else{
+            pthread_mutex_unlock(&cola_actual->mutex_cola);
+        }
+    }
+    if(lo_encontramos){
+        t_cola_ready* cola_nueva = list_get(lista_colas_multinivel, pcb->prioridad_actual);
+        pthread_mutex_lock(&cola_nueva->mutex_cola);
+        list_add(cola_nueva->procesos, pcb);
+        pthread_mutex_unlock(&cola_nueva->mutex_cola);
+    }
     return;
 }
 

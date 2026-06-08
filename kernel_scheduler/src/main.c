@@ -89,7 +89,7 @@ int main(int argc, char* argv[]) {
 
     //obtengo el algoritmo de planificacion
     algoritmo_global = config_get_string_value(config_sc, "PLANIFICATION_ALGORITHM");
-
+    iniciar_estructuras(config_sc);
 
     kernel_memory_args kernelmemory_args;
     kernelmemory_args.log_sc = log_sc;

@@ -129,6 +129,7 @@ char* estado_a_string(t_estado estado);
 t_kernel_mutex* buscar_mutex_por_nombre(char* nombre_buscado);
 
 void meter_en_ready(t_pcb* pcb, t_log* logger);
+void actualizar_en_colas_ready(t_pcb* pcb);
 void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger);
 
 

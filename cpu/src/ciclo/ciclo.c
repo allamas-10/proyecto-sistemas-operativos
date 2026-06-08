@@ -61,12 +61,8 @@ t_instruccion decode(char* linea)
     return inst;
 }
  
-// Función auxiliar: resuelve el puntero y tamaño de un registro por nombre
-typedef struct {
-    void*    ptr;
-    uint32_t tamanio;
-} t_registro_ref;
- 
+
+
 t_registro_ref obtener_registro(t_registros* regs, char* nombre)
 {
     t_registro_ref ref;
@@ -208,50 +204,48 @@ t_resultado_execute execute(t_instruccion inst, t_registros* regs)
  
 // Función de ciclo de instrucción
  
-void ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_scheduler)
+t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memory, int fd_scheduler)
 {
     while (1) {
         // Fetch
         char* linea = fetch(pid, regs, fd_memory);
- 
+
         // Decode
         t_instruccion inst = decode(linea);
         free(linea);
- 
+
         // Execute
         t_resultado_execute resultado = execute(inst, regs);
 
-        printf("EL RESULTADO ES %d\n", regs->AX);
         // Liberar params (strdup en decode)
         for (int i = 0; i < inst.num_params; i++) {
             free(inst.params[i]);
         }
- 
+
         // Actualizar PC si la instrucción no lo modificó
         if (resultado != CONTINUAR_SIN_PC) {
             regs->PC++;
         }
- 
+
         // Check Interrupt
         if (check_interrupt(fd_scheduler)) {
             log_info(logger, "## Interrupción recibida");
-            // Devolver al scheduler con motivo INTERRUPTED
-            t_buffer* buf = buffer_create(sizeof(uint32_t));
-            buffer_add_uint32(buf, pid);
-            enviar_paquete(fd_scheduler, OP_PROCESO_INTERRUPTED, buf);
-            buffer_destroy(buf);
-            break;
+            t_resultado_ciclo resultado_ciclo;
+            resultado_ciclo.motivo = MOTIVO_INTERRUPCION;
+            resultado_ciclo.inst = inst;
+             return resultado_ciclo;
         }
 
         // Manejar syscalls y exit
         if (resultado == SYSCALL || resultado == ERROR) {
-            if(inst.tipo == EXIT){
-                t_buffer* buffer = buffer_create(sizeof(uint32_t));
-                buffer_add_uint32(buffer, pid);
-                enviar_paquete(fd_scheduler, OP_PROCESO_EXIT, buffer);
-                buffer_destroy(buffer);
-            }
-            break;
+            t_resultado_ciclo resultado_ciclo;
+            resultado_ciclo.inst = inst;
+        if (inst.tipo == (t_tipo_instruccion)EXIT) {
+            resultado_ciclo.motivo = MOTIVO_EXIT;
+        } else {
+            resultado_ciclo.motivo = MOTIVO_SYSCALL;
+        }
+        return resultado_ciclo;
         }
     }
 }

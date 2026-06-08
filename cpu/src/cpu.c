@@ -66,13 +66,106 @@ int main(int argc, char *argv[]) {
 
         log_info(logger, "## CPU %s recibió PID %u para ejecutar", cpu_id, pid);
 
-        // Inicializar registros en cero para este proceso
+        
         t_registros regs;
-        registros_inicializar_cero(&regs);
-
+        
+        pedir_contexto(fd_memory,pid,&regs);
         // Arrancar el ciclo de instrucción
-        ciclo_instruccion(pid, &regs, fd_memory, fd_scheduler);
+        t_resultado_ciclo resultado = ciclo_instruccion(pid, &regs, fd_memory, fd_scheduler);
+        actualizar_contexto(fd_memory,pid,&regs);
+
+        // Aviso scheduler
+        switch (resultado.motivo) {
+             case MOTIVO_INTERRUPCION: {
+                t_buffer* buf = buffer_create(sizeof(uint32_t));
+                buffer_add_uint32(buf, pid);
+                enviar_paquete(fd_scheduler, OP_PROCESO_INTERRUPTED, buf);
+                buffer_destroy(buf);
+            break;
+            }
+            case MOTIVO_SYSCALL: {
+                t_buffer* buf = buffer_create(sizeof(uint32_t));
+                buffer_add_uint32(buf, pid);
+                // Buffer creado
+                switch (resultado.inst.tipo) 
+                    {
+                    case SLEEP: {
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
+                        enviar_paquete(fd_scheduler, OP_SLEEP, buf);
+                        break;
+                                }
+                    case STDOUT: {
+                        t_registro_ref ref_dir = obtener_registro(&regs, resultado.inst.params[0]);
+                        t_registro_ref ref_tam = obtener_registro(&regs, resultado.inst.params[1]);
+                        uint32_t direccion = 0, tamanio = 0;
+                        memcpy(&direccion, ref_dir.ptr, ref_dir.tamanio);
+                        memcpy(&tamanio, ref_tam.ptr, ref_tam.tamanio);
+                        buffer_add_uint32(buf,direccion);
+                        buffer_add_uint32(buf,tamanio);
+                        enviar_paquete(fd_scheduler,OP_STDOUT, buf);
+                        break;
+                                 }
+                    case STDIN: {
+                        t_registro_ref ref_dir = obtener_registro(&regs, resultado.inst.params[0]);
+                        t_registro_ref ref_tam = obtener_registro(&regs, resultado.inst.params[1]);
+                        uint32_t direccion = 0, tamanio = 0;
+                        memcpy(&direccion, ref_dir.ptr, ref_dir.tamanio);
+                        memcpy(&tamanio, ref_tam.ptr, ref_tam.tamanio);
+                        buffer_add_uint32(buf,direccion);
+                        buffer_add_uint32(buf,tamanio);
+                        enviar_paquete(fd_scheduler,OP_STDIN, buf);
+                        break;
+                                 }
+                    case MUTEX_CREATE: {
+                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]);
+                        enviar_paquete(fd_scheduler,OP_MUTEX_CREATE, buf);
+                        break;
+                                        }
+                    case MUTEX_LOCK: {
+                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]);
+                        enviar_paquete(fd_scheduler,OP_MUTEX_LOCK, buf);
+                        break;
+                                        }
+                    case MUTEX_UNLOCK: {
+                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]);
+                        enviar_paquete(fd_scheduler,OP_MUTEX_UNLOCK, buf);
+                        break;
+                                        }
+                    case MEM_ALLOC: {
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[1]));
+                        enviar_paquete(fd_scheduler,OP_MEM_ALLOC, buf);
+                        break;
+                                    }
+                    case MEM_FREE: {
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[0]));
+                        enviar_paquete(fd_scheduler,OP_MEM_FREE, buf);
+                        break;
+                                    }
+                    case INIT_PROC: {
+                        buffer_add_string(buf, strlen(resultado.inst.params[0]), resultado.inst.params[0]); // archivo
+                        buffer_add_uint32(buf, (uint32_t)atoi(resultado.inst.params[1])); // prioridad
+                        enviar_paquete(fd_scheduler, OP_INIT_PROC, buf);
+                        break;
+                                    }
+                    default:
+                    }
+
+        
+                
+                buffer_destroy(buf);
+            break;
+            }
+            case MOTIVO_EXIT: {
+                t_buffer* buf = buffer_create(sizeof(uint32_t));
+                buffer_add_uint32(buf, pid);
+                enviar_paquete(fd_scheduler, OP_PROCESO_EXIT, buf);
+                buffer_destroy(buf);
+            break;
+            }
+        }
     }
+
 
     close(fd_scheduler);
     close(fd_memory);

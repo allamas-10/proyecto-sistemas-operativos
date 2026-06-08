@@ -25,6 +25,8 @@ typedef enum{
     OP_SLEEP,
     OP_STDOUT,
     OP_STDIN,  
+    OP_MEM_ALLOC,
+    OP_MEM_FREE,
     OP_IO,
     OP_FIN,
     OP_FIN_CON_DATOS,
@@ -51,7 +53,9 @@ typedef enum{
     OP_MS_LEER,           // CPU -> Memory Stick: {dir_fisica uint32, tam uint32} -> responde bytes
     OP_MS_ESCRIBIR,       // CPU -> Memory Stick: {dir_fisica uint32, tam uint32, datos} -> responde OP_MS_OK_ESCRITURA
     OP_MS_OK_ESCRITURA,   // Memory Stick -> CPU: confirmacion de escritura exitosa
-    OP_OK                 // confirmacion generica de conexion aceptada
+    OP_OK,                // confirmacion generica de conexion aceptada
+    OP_CPU_PIDE_CONTEXTO, // CPU -> Kernel Memory: pide el contexto de ejecución a Memory (Registros,PC)
+    OP_CPU_ACTUALIZA_CONTEXTO // CPU -> Kernel memory: le devuelve a Memory el contexto de ejecución actualizado 
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */
