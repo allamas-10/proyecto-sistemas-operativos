@@ -3,6 +3,7 @@
 #include "atencion_cpu/atencion_cpu.h"
 #include "atencion_scheduler/atencion_scheduler.h"
 #include "contexto_proceso/contexto_proceso.h"
+#include "memoria/km_memoria_fisica.h"
 #include "memoria/km_sticks.h"
 #include "memoria/km_segmentos.h"
 
@@ -262,6 +263,7 @@ static void atender_memory_stick_hasta_desconexion(int fd, t_log *logger,
                                                    uint32_t mem_bytes,
                                                    uint32_t stick_base) {
   drenar_socket_hasta_cierre(fd);
+  km_memoria_fisica_desregistrar_stick(stick_base, mem_bytes, logger);
   km_sticks_desregistrar(stick_base, logger);
   notificar_memoria_scheduler(negativo_mem_stick(mem_bytes, logger), logger);
   log_info(logger,
@@ -325,10 +327,12 @@ void km_procesar_conexion_cliente(int fd, t_log *logger,
       inet_ntop(AF_INET, &peer.sin_addr, peer_ip, sizeof(peer_ip));
     }
 
-    log_info(logger, "## Memory Stick conectado (FD %d): %s:%u aporta %u bytes",
-             fd, peer_ip, listen_port, mem_bytes);
-
     uint32_t stick_base = km_sticks_registrar(mem_bytes, listen_port, peer_ip, logger);
+    km_memoria_fisica_registrar_stick(stick_base, mem_bytes, logger);
+
+    log_info(logger, "## Memory Stick de %u bytes Conectada (FD %d): %s:%u base_fisica=%u",
+             mem_bytes, fd, peer_ip, listen_port, stick_base);
+
     notificar_memoria_scheduler(positivo_mem_stick(mem_bytes, logger), logger);
     atender_memory_stick_hasta_desconexion(fd, logger, mem_bytes, stick_base);
     break;

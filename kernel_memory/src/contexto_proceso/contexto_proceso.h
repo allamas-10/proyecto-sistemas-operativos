@@ -7,34 +7,57 @@
 #include <stdint.h>
 #include <utils/protocolos.h>
 
+/**
+ * Entrada de la tabla de segmentos asociada a un proceso.
+ * La dirección lógica base es `id_segmento * SEGMENT_MAX_SIZE`.
+ */
+typedef struct {
+    uint32_t id_segmento;
+    uint32_t base_fisica;
+    uint32_t limite;
+} t_segmento_proceso;
+
+/**
+ * Proceso en Kernel Memory: contexto de ejecución (registros + instrucciones)
+ * y metadatos de segmentos para búsqueda por PID.
+ */
+typedef struct {
+    uint32_t pid;
+    t_ctx *contexto;
+    uint32_t cant_segmentos;
+} t_proceso_km;
+
 void km_contexto_inicializar_almacen(void);
 void km_contexto_finalizar_almacen(void);
 
-/**
- * Contexto de ejecución (`t_ctx`): registros + instrucciones del proceso en Kernel Memory.
- * La CPU obtiene instrucciones vía `OP_FETCH_INSTRUCCION` (pid + PC); el scheduler solo intercambia PIDs/PCBs.
- *
- * Crea un `t_ctx`, carga instrucciones desde `ruta_absoluta_instrucciones` y registra el PID.
- */
-t_ctx *km_crear_contexto_ejecucion_proceso(uint32_t pid, const char *ruta_absoluta_instrucciones,
-                                           t_log *logger);
-
-/** Elimina el contexto asociado al PID (instrucciones + registros). */
-void km_destruir_contexto(uint32_t pid, t_log *logger);
-
+t_proceso_km *km_obtener_proceso(uint32_t pid);
 t_ctx *km_obtener_contexto(uint32_t pid);
 
-/**
- * Arma la ruta absoluta con `SCRIPTS_BASEPATH` + ruta relativa del scheduler.
- */
-t_ctx *km_procesar_solicitud_crear_contexto_desde_scheduler(uint32_t pid, const char *ruta_relativa_instrucciones,
-                                                            configKernelMemory *cfg, t_log *logger);
+t_proceso_km *km_crear_contexto_ejecucion_proceso(uint32_t pid, const char *ruta_absoluta_instrucciones,
+                                                  t_log *logger);
 
-/** Devuelve la línea de pseudocódigo en `pc` o NULL si está fuera de rango. */
+void km_destruir_contexto(uint32_t pid, t_log *logger);
+
+t_proceso_km *km_procesar_solicitud_crear_contexto_desde_scheduler(uint32_t pid,
+                                                                    const char *ruta_relativa_instrucciones,
+                                                                    configKernelMemory *cfg, t_log *logger);
+
 const char *km_fetch_instruccion_linea(uint32_t pid, uint32_t pc, t_log *logger);
 
-/** Actualiza los registros del contexto de un proceso. Retorna true si el PID existe. */
 bool km_actualizar_registros_contexto(uint32_t pid, t_registros regs, t_log *logger);
+
+/** Registra un segmento en el proceso (tabla lógica + km_segmentos). */
+bool km_proceso_registrar_segmento(uint32_t pid, uint32_t id_segmento, uint32_t base_fisica,
+                                    uint32_t tam, uint32_t segment_max_size, t_log *logger);
+
+/** Elimina un segmento del proceso. Libera memoria física si `liberar_fisica` es true. */
+bool km_proceso_liberar_segmento(uint32_t pid, uint32_t id_segmento, const char *estrategia,
+                                  t_log *logger, bool liberar_fisica);
+
+/** Libera todos los segmentos y el contexto del proceso. Guarda estado final en archivo. */
+void km_proceso_finalizar(uint32_t pid, configKernelMemory *cfg, t_log *logger);
+
+uint32_t km_proceso_dir_logica_segmento(uint32_t pid, uint32_t id_segmento, uint32_t segment_max_size);
 
 void km_set_instruction_delay_ms(uint32_t delay_ms);
 uint32_t km_get_instruction_delay_ms(void);

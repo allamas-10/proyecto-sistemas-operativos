@@ -21,14 +21,38 @@ int km_segmentos_traducir(uint32_t pid, uint32_t dir_logica, uint32_t tam_acceso
                            t_log *logger);
 
 /**
- * Crea un segmento para el PID apuntando a base_fisica con tamaño tam.
- * Asigna el siguiente número de segmento libre para ese PID.
- * Devuelve la dirección lógica del segmento (num_seg * segment_max_size).
+ * Crea un segmento para el PID con el id solicitado, apuntando a base_fisica.
+ * Devuelve la dirección lógica del segmento (id_segmento * segment_max_size)
+ * o UINT32_MAX si el id ya existe.
  */
-uint32_t km_segmentos_crear(uint32_t pid, uint32_t tam, uint32_t base_fisica,
-                             uint32_t segment_max_size, t_log *logger);
+uint32_t km_segmentos_crear(uint32_t pid, uint32_t id_segmento, uint32_t tam,
+                             uint32_t base_fisica, uint32_t segment_max_size, t_log *logger);
 
-/** Libera todos los segmentos del PID (se llama en EXIT o MEM_FREE total). */
+/** Libera un segmento concreto del PID y devuelve base/tam físicos liberados. Retorna 0 si OK. */
+int km_segmentos_liberar(uint32_t pid, uint32_t id_segmento, uint32_t *out_base_fisica,
+                          uint32_t *out_tam, t_log *logger);
+
+/** Libera todos los segmentos del PID (EXIT / finalización). */
 void km_segmentos_liberar_proceso(uint32_t pid, t_log *logger);
+
+/** Libera todos los segmentos del PID invocando `cb` por cada rango físico antes de borrar la entrada. */
+void km_segmentos_liberar_proceso_fisico(uint32_t pid, t_log *logger,
+                                          void (*cb)(uint32_t base, uint32_t tam, void *ud),
+                                          void *ud);
+
+/** Cantidad de segmentos registrados para el PID. */
+uint32_t km_segmentos_cantidad(uint32_t pid);
+
+/** Devuelve la dirección lógica base del segmento o UINT32_MAX si no existe. */
+uint32_t km_segmentos_dir_logica(uint32_t pid, uint32_t id_segmento, uint32_t segment_max_size);
+
+typedef struct {
+    uint32_t id_segmento;
+    uint32_t base_fisica;
+    uint32_t limite;
+} t_info_segmento;
+
+/** Invoca `fn` por cada segmento del PID (bajo mutex). */
+void km_segmentos_por_cada(uint32_t pid, void (*fn)(const t_info_segmento *info, void *ud), void *ud);
 
 #endif

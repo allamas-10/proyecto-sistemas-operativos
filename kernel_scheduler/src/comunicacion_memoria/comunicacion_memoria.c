@@ -173,3 +173,11 @@ void solicitar_escritura_a_memoria(int socket_memory, uint32_t pid, uint32_t dir
     enviar_paquete(socket_memory, OP_ESCRIBIR_MEMORIA, buffer);
     buffer_destroy(buffer);
 }
+
+void reenviar_paquete_a_memoria(int socket_memory, op_code op, t_buffer *buffer){
+    if(buffer == NULL){
+        return;
+    }
+    buffer->offset = 0;
+    enviar_paquete(socket_memory, op, buffer);
+}

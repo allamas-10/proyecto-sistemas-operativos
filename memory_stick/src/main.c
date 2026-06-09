@@ -3,6 +3,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+#include <unistd.h>
 
 int main(int argc, char *argv[]) {
     if (argc < 3) {
@@ -22,6 +25,15 @@ int main(int argc, char *argv[]) {
         log_error(logger, "No se pudo reservar %u bytes de memoria", memoria);
         terminar_programa();
         return EXIT_FAILURE;
+    }
+    memset(buffer_fisico, 0, memoria);
+
+    log_info(logger, "## Memory Stick de %u bytes inicializado (buffer físico reservado)", memoria);
+    {
+        char cwd[PATH_MAX];
+        if (getcwd(cwd, sizeof(cwd)) != NULL) {
+            log_info(logger, "Logs en: %s/memory_stick.log", cwd);
+        }
     }
 
     conectar_a_kernel_memory(memoria);

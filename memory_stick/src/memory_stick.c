@@ -19,6 +19,25 @@ uint32_t  tam_total        = 0;
 // Cuántos milisegundos esperar antes de responder una lectura o escritura (simula latencia de hardware)
 uint32_t  memory_delay_ms  = 0;
 
+/*---------------- UTILIDADES DE LOG ----------------*/
+
+static void log_hex_preview(const char *titulo, const uint8_t *datos, uint32_t tam) {
+    if (datos == NULL || tam == 0) {
+        log_info(logger, "%s: (sin datos)", titulo);
+        return;
+    }
+    uint32_t mostrar = tam < 16 ? tam : 16;
+    char linea[128];
+    int pos = snprintf(linea, sizeof(linea), "%s (%u bytes, preview %u): ", titulo, tam, mostrar);
+    for (uint32_t i = 0; i < mostrar && pos < (int)sizeof(linea) - 4; i++) {
+        pos += snprintf(linea + pos, sizeof(linea) - (size_t)pos, "%02X ", datos[i]);
+    }
+    if (tam > mostrar) {
+        snprintf(linea + pos, sizeof(linea) - (size_t)pos, "...");
+    }
+    log_info(logger, "%s", linea);
+}
+
 /*---------------- INICIALIZACION ----------------*/
 
 void iniciar_config(char *config_path) {
@@ -199,8 +218,12 @@ void *atender_cpu(void *arg) {
             // Simulamos la latencia del hardware (enunciado: "antes de contestar")
             usleep(memory_delay_ms * 1000);
 
-            // Log obligatorio del enunciado
-            log_info(logger, "## Lectura de %u bytes", cantidad_bytes);
+            log_info(logger,
+                     "## Lectura de %u bytes - Dir. Física: %u - Rango: [%u..%u) - CPU %u",
+                     cantidad_bytes, direccion_fisica, direccion_fisica,
+                     direccion_fisica + cantidad_bytes, id_cpu);
+            log_hex_preview("## Contenido leído del segmento físico", buffer_fisico + direccion_fisica,
+                            cantidad_bytes);
 
             // Armamos el buffer de respuesta con los bytes leídos y lo enviamos
             // enviar_paquete manda: op_code + tamaño + datos (el receptor sabe cuánto leer)
@@ -231,12 +254,18 @@ void *atender_cpu(void *arg) {
             // Simulamos la latencia del hardware (enunciado: "antes de contestar")
             usleep(memory_delay_ms * 1000);
 
+            log_info(logger,
+                     "## Escritura de %u bytes - Dir. Física: %u - Rango: [%u..%u) - CPU %u",
+                     cantidad_bytes, direccion_fisica, direccion_fisica,
+                     direccion_fisica + cantidad_bytes, id_cpu);
+            log_hex_preview("## Datos recibidos para escribir", datos_a_escribir, cantidad_bytes);
+
             // Copiamos los datos al buffer físico en la dirección indicada
             memcpy(buffer_fisico + direccion_fisica, datos_a_escribir, cantidad_bytes);
+            log_info(logger,
+                     "## Datos movidos al buffer físico: destino offset=%u tam=%u (segmento actualizado)",
+                     direccion_fisica, cantidad_bytes);
             free(datos_a_escribir);
-
-            // Log obligatorio del enunciado
-            log_info(logger, "## Escritura de %u bytes", cantidad_bytes);
 
             // Enviamos confirmación (enunciado: "devolver una confirmación al módulo que los haya llamado")
             // Solo mandamos el op_code, sin datos adicionales

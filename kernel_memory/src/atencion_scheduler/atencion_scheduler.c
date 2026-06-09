@@ -1,6 +1,7 @@
 #include "atencion_scheduler.h"
 
 #include "contexto_proceso/contexto_proceso.h"
+#include "memoria/km_memoria_fisica.h"
 #include "memoria/km_segmentos.h"
 #include "memoria/km_sticks.h"
 
@@ -94,7 +95,7 @@ static bool atender_mutex(t_buffer *buffer, t_log *logger, const char *operacion
     return true;
 }
 
-static bool atender_mem_alloc(t_buffer *buffer, t_log *logger) {
+static bool atender_mem_alloc(t_buffer *buffer, configKernelMemory *cfg, t_log *logger) {
     uint32_t pid = 0;
     if (!leer_pid(buffer, &pid, logger, "MEM_ALLOC")) {
         return false;
@@ -105,14 +106,53 @@ static bool atender_mem_alloc(t_buffer *buffer, t_log *logger) {
     }
     uint32_t id_segmento = buffer_read_uint32(buffer);
     uint32_t tamanio = buffer_read_uint32(buffer);
+
+    if (km_obtener_proceso(pid) == NULL) {
+        log_error(logger, "MEM_ALLOC: proceso pid=%u inexistente", pid);
+        return false;
+    }
+
+    if (tamanio == 0 || tamanio > cfg->segmentMaxSize) {
+        log_error(logger, "MEM_ALLOC: tamaño %u inválido (max=%u) pid=%u",
+                  tamanio, cfg->segmentMaxSize, pid);
+        return false;
+    }
+
+    uint32_t base_fisica = km_memoria_fisica_asignar(tamanio, cfg->allocationStrategy, logger);
+    if (base_fisica == UINT32_MAX) {
+        log_error(logger, "MEM_ALLOC: sin memoria física para pid=%u tam=%u", pid, tamanio);
+        return false;
+    }
+
+    if (!km_proceso_registrar_segmento(pid, id_segmento, base_fisica, tamanio,
+                                     cfg->segmentMaxSize, logger)) {
+        km_memoria_fisica_liberar(base_fisica, tamanio, logger);
+        return false;
+    }
+
+    /* Reservar el segmento también en el Memory Stick (inicialización en cero). */
+    void *ceros = calloc(1, tamanio);
+    if (ceros != NULL) {
+        if (km_sticks_escribir(base_fisica, tamanio, ceros, logger) == 0) {
+            log_info(logger,
+                     "## PID: %u - Segmento %u inicializado en Memory Stick (base_fisica=%u tam=%u)",
+                     pid, id_segmento, base_fisica, tamanio);
+        } else {
+            log_warning(logger,
+                        "## PID: %u - Segmento %u creado en KM pero falló init en stick (base=%u)",
+                        pid, id_segmento, base_fisica);
+        }
+        free(ceros);
+    }
+
+    uint32_t dir_logica = km_proceso_dir_logica_segmento(pid, id_segmento, cfg->segmentMaxSize);
     log_info(logger,
-             "## MEM_ALLOC pid=%u — id_segmento=%u tamaño=%u (pendiente)",
-             pid, id_segmento, tamanio);
-    log_pendiente(logger, "MEM_ALLOC", pid);
+             "## PID: %u - Segmento Creado %u - Tamaño: %u (dir_logica=%u base_fisica=%u)",
+             pid, id_segmento, tamanio, dir_logica, base_fisica);
     return true;
 }
 
-static bool atender_mem_free(t_buffer *buffer, t_log *logger) {
+static bool atender_mem_free(t_buffer *buffer, configKernelMemory *cfg, t_log *logger) {
     uint32_t pid = 0;
     if (!leer_pid(buffer, &pid, logger, "MEM_FREE")) {
         return false;
@@ -122,8 +162,12 @@ static bool atender_mem_free(t_buffer *buffer, t_log *logger) {
         return false;
     }
     uint32_t id_segmento = buffer_read_uint32(buffer);
-    log_info(logger, "## MEM_FREE pid=%u — id_segmento=%u (pendiente)", pid, id_segmento);
-    log_pendiente(logger, "MEM_FREE", pid);
+
+    if (!km_proceso_liberar_segmento(pid, id_segmento, cfg->allocationStrategy, logger, true)) {
+        return false;
+    }
+
+    log_info(logger, "## MEM_FREE OK: pid=%u id_segmento=%u", pid, id_segmento);
     return true;
 }
 
@@ -186,10 +230,10 @@ static bool atender_crear_contexto(t_buffer *buffer, configKernelMemory *cfg, t_
         log_info(logger, "## %s pid=%u — path=«%s»", operacion, pid, ruta_rel);
     }
 
-    t_ctx *ctx = km_procesar_solicitud_crear_contexto_desde_scheduler(pid, ruta_rel, cfg, logger);
+    t_proceso_km *proc = km_procesar_solicitud_crear_contexto_desde_scheduler(pid, ruta_rel, cfg, logger);
     free(ruta_rel);
 
-    if (ctx == NULL) {
+    if (proc == NULL) {
         log_error(logger, "%s: no se pudo crear contexto para pid=%u", operacion, pid);
         return false;
     }
@@ -200,13 +244,13 @@ static bool atender_crear_contexto(t_buffer *buffer, configKernelMemory *cfg, t_
     return true;
 }
 
-static bool atender_finalizacion(t_buffer *buffer, t_log *logger) {
+static bool atender_finalizacion(t_buffer *buffer, configKernelMemory *cfg, t_log *logger) {
     uint32_t pid = 0;
     if (!leer_pid(buffer, &pid, logger, "EXIT")) {
         return false;
     }
-    log_info(logger, "## EXIT pid=%u — finalización de proceso (pendiente liberar segmentos)", pid);
-    log_pendiente(logger, "EXIT", pid);
+    km_proceso_finalizar(pid, cfg, logger);
+    log_info(logger, "## FINALIZACION OK: pid=%u", pid);
     return true;
 }
 
@@ -244,6 +288,8 @@ static bool atender_leer_memoria(t_buffer *buffer, int fd, configKernelMemory *c
     uint32_t dir_fisica = 0;
     int ok = km_segmentos_traducir(pid, dir_logica, tam, cfg->segmentMaxSize, &dir_fisica, logger);
     if (ok == 0) {
+        log_info(logger, "## PID: %u - Lectura - Dir. Física: %u - Tamaño: %u (dir_logica=%u)",
+                 pid, dir_fisica, tam, dir_logica);
         if (km_sticks_leer(dir_fisica, tam, datos, logger) != 0) {
             log_error(logger, "LEER_MEMORIA: fallo al leer del stick (pid=%u dir=%u)", pid, dir_logica);
             memset(datos, 0, tam);
@@ -292,6 +338,8 @@ static bool atender_escribir_memoria(t_buffer *buffer, int fd, configKernelMemor
     uint32_t dir_fisica = 0;
     int ok = km_segmentos_traducir(pid, dir_logica, tam, cfg->segmentMaxSize, &dir_fisica, logger);
     if (ok == 0) {
+        log_info(logger, "## PID: %u - Escritura - Dir. Física: %u - Tamaño: %u (dir_logica=%u)",
+                 pid, dir_fisica, tam, dir_logica);
         km_sticks_escribir(dir_fisica, tam, datos, logger);
     }
     free(datos);
@@ -322,9 +370,9 @@ static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, int fd, c
     case OP_MUTEX_UNLOCK:
         return atender_mutex(buffer, logger, "MUTEX_UNLOCK");
     case OP_MEM_ALLOC:
-        return atender_mem_alloc(buffer, logger);
+        return atender_mem_alloc(buffer, cfg, logger);
     case OP_MEM_FREE:
-        return atender_mem_free(buffer, logger);
+        return atender_mem_free(buffer, cfg, logger);
     case OP_SLEEP:
         return atender_sleep(buffer, logger);
     case OP_STDOUT:
@@ -337,7 +385,7 @@ static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, int fd, c
         return atender_crear_contexto(buffer, cfg, logger, on_contexto_creado,
                                       "CREAR_CONTEXTO_PROCESO", false);
     case OP_FINALIZACION_PROCESO:
-        return atender_finalizacion(buffer, logger);
+        return atender_finalizacion(buffer, cfg, logger);
     default:
         log_warning(logger, "Operación desde Kernel Scheduler no soportada (op=%d)", (int)op);
         return false;

@@ -166,7 +166,8 @@ int km_sticks_leer(uint32_t dir_fisica, uint32_t tam, void *out, t_log *logger) 
     buffer_destroy(resp);
     close(fd);
 
-    log_info(logger, "## MS_LEER OK: dir_fisica=%u offset=%u tam=%u", dir_fisica, offset, tam);
+    log_info(logger, "## MS_LEER OK: dir_fisica=%u offset_stick=%u tam=%u rango=[%u..%u)",
+             dir_fisica, offset, tam, dir_fisica, dir_fisica + tam);
     return 0;
 }
 
@@ -209,6 +210,7 @@ int km_sticks_escribir(uint32_t dir_fisica, uint32_t tam, const void *data, t_lo
     if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) { close(fd); return -1; }
     close(fd);
 
-    log_info(logger, "## MS_ESCRIBIR OK: dir_fisica=%u offset=%u tam=%u", dir_fisica, offset, tam);
+    log_info(logger, "## MS_ESCRIBIR OK: dir_fisica=%u offset_stick=%u tam=%u rango=[%u..%u) datos enviados al stick",
+             dir_fisica, offset, tam, dir_fisica, dir_fisica + tam);
     return 0;
 }

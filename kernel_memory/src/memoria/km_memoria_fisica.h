@@ -1,0 +1,27 @@
+#ifndef KM_MEMORIA_FISICA_H_
+#define KM_MEMORIA_FISICA_H_
+
+#include <commons/log.h>
+#include <stdint.h>
+
+void km_memoria_fisica_init(void);
+
+/** Registra un hueco libre al conectar un Memory Stick (base global + tamaño). */
+void km_memoria_fisica_registrar_stick(uint32_t base, uint32_t tam, t_log *logger);
+
+/** Quita el rango físico de un stick desconectado. */
+void km_memoria_fisica_desregistrar_stick(uint32_t base, uint32_t tam, t_log *logger);
+
+/**
+ * Reserva `tam` bytes contiguos en la memoria física global.
+ * `estrategia` debe ser "BEST" o "WORST".
+ * Devuelve la dirección física base o UINT32_MAX si no hay espacio.
+ */
+uint32_t km_memoria_fisica_asignar(uint32_t tam, const char *estrategia, t_log *logger);
+
+/** Marca como libre el rango [base, base+tam). */
+void km_memoria_fisica_liberar(uint32_t base, uint32_t tam, t_log *logger);
+
+uint32_t km_memoria_fisica_total_libre(void);
+
+#endif

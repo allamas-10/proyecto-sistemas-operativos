@@ -1,4 +1,5 @@
 #include "servidor.h"
+#include "comunicacion_memoria/comunicacion_memoria.h"
 volatile sig_atomic_t seguir_corriendo = 1;
 
 void sc_servidor_espera(int fd_escucha, int fd_kernelmemory, t_log* log_sc, t_config* config_sc){
@@ -168,6 +169,15 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
             log_info(logger, "## (%d) Solicitó syscall: INIT_PROC", pcb_actual->pid);
             meter_en_ready(pcb_actual, logger);
 
+            break;
+        }
+        case OP_MEM_ALLOC:
+        case OP_MEM_FREE:
+        {
+            reenviar_paquete_a_memoria(socket_memory, cod_op, buffer);
+            buffer_destroy(buffer);
+            log_info(logger, "## (%d) Solicitó syscall de memoria (op=%d)", pcb_actual->pid, (int)cod_op);
+            meter_en_ready(pcb_actual, logger);
             break;
         }
         default:
