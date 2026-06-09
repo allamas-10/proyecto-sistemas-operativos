@@ -87,6 +87,10 @@ int main(int argc, char* argv[]) {
     char* path_proceso_inicial = argv[2];
     crear_proceso_inicial(path_proceso_inicial, fd_kernelmemory, log_sc);
 
+    //obtengo el algoritmo de planificacion
+    algoritmo_global = config_get_string_value(config_sc, "PLANIFICATION_ALGORITHM");
+    iniciar_estructuras(config_sc);
+
     kernel_memory_args kernelmemory_args;
     kernelmemory_args.log_sc = log_sc;
     kernelmemory_args.socket = fd_kernelmemory;

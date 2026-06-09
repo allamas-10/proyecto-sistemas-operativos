@@ -165,14 +165,23 @@ const char *km_fetch_instruccion_linea(uint32_t pid, uint32_t pc, t_log *logger)
     return linea;
 }
 
-void km_actualizar_contexto_registros(uint32_t pid, t_registros regs, t_log *logger) {
-    t_ctx *ctx = km_obtener_contexto(pid);
-    if (ctx == NULL) {
-        log_warning(logger, "Registros recibidos desde CPU sin contexto registrado (pid=%u)", pid);
-        return;
+bool km_actualizar_registros_contexto(uint32_t pid, t_registros regs, t_log *logger) {
+    km_contexto_inicializar_almacen();
+
+    pthread_mutex_lock(&g_mtx_contextos);
+    int idx = km_indice_por_pid(pid);
+    t_ctx *ctx = idx >= 0 ? list_get(g_contextos, idx) : NULL;
+    if (ctx != NULL) {
+        ctx->registros = regs;
     }
-    ctx_actualizar_registros(ctx, regs);
-    log_info(logger, "## Contexto pid=%u actualizado desde CPU (PC=%u)", pid, ctx->registros.PC);
+    pthread_mutex_unlock(&g_mtx_contextos);
+
+    if (ctx == NULL) {
+        log_warning(logger, "Actualizar registros: no existe contexto para pid=%u", pid);
+        return false;
+    }
+    log_info(logger, "## Contexto actualizado: pid=%u PC=%u", pid, regs.PC);
+    return true;
 }
 
 void km_set_instruction_delay_ms(uint32_t delay_ms) {

@@ -3,10 +3,13 @@
 #include "atencion_cpu/atencion_cpu.h"
 #include "atencion_scheduler/atencion_scheduler.h"
 #include "contexto_proceso/contexto_proceso.h"
+#include "memoria/km_sticks.h"
+#include "memoria/km_segmentos.h"
 
 #include <utils/hello.h>
 #include <utils/protocolos.h>
 
+#include <arpa/inet.h>
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -155,6 +158,49 @@ static void atender_cpu(int fd, t_log *logger) {
       continue;
     }*/
 
+    if (cod_op == OP_CPU_PIDE_CONTEXTO) {
+      uint32_t pid = 0;
+      if (recibir_uint32(fd, &pid) != 0) {
+        log_error(logger, "CPU_PIDE_CONTEXTO: error al recibir pid");
+        break;
+      }
+      t_ctx *ctx = km_obtener_contexto(pid);
+      if (ctx == NULL) {
+        log_error(logger, "CPU_PIDE_CONTEXTO: no existe contexto para pid=%u", pid);
+        uint32_t size = 0;
+        enviar_uint32(fd, size);
+        continue;
+      }
+      uint32_t size = sizeof(t_registros);
+      if (enviar_uint32(fd, size) != 0 ||
+          send(fd, &ctx->registros, sizeof(t_registros), 0) <= 0) {
+        log_error(logger, "CPU_PIDE_CONTEXTO: error al enviar registros (pid=%u)", pid);
+        break;
+      }
+      log_info(logger, "## Contexto enviado a CPU: pid=%u PC=%u", pid, ctx->registros.PC);
+      continue;
+    }
+
+    if (cod_op == OP_CPU_ACTUALIZA_CONTEXTO) {
+      uint32_t pid = 0;
+      if (recibir_uint32(fd, &pid) != 0) {
+        log_error(logger, "CPU_ACTUALIZA_CONTEXTO: error al recibir pid");
+        break;
+      }
+      t_registros regs;
+      if (recv(fd, &regs, sizeof(t_registros), MSG_WAITALL) <= 0) {
+        log_error(logger, "CPU_ACTUALIZA_CONTEXTO: error al recibir registros");
+        break;
+      }
+      km_actualizar_registros_contexto(pid, regs, logger);
+      int32_t ack = 0;
+      if (send(fd, &ack, sizeof(int32_t), 0) <= 0) {
+        log_error(logger, "CPU_ACTUALIZA_CONTEXTO: error al enviar ACK");
+        break;
+      }
+      continue;
+    }
+
     if (cod_op == OP_FETCH_INSTRUCCION) {
       uint32_t pid = 0;
       uint32_t pc = 0;
@@ -205,21 +251,22 @@ static void bucle_hasta_cierre(int fd, t_log *logger, const char *rol) {
 static void atender_kernel_scheduler(int fd, t_log *logger,
                                      configKernelMemory *cfg) {
   registrar_scheduler_fd(fd, logger);
-  km_atencion_scheduler_atender(fd, cfg, logger, notificar_contexto_creado_scheduler);
+  km_atencion_scheduler_atender(fd, cfg, logger, notificar_contexto_creado_scheduler,
+                                &g_mtx_envio_sch);
   desregistrar_scheduler_fd(fd, logger);
   log_info(logger, "Kernel Scheduler desconectado (FD %d)", fd);
   close(fd);
 }
 
 static void atender_memory_stick_hasta_desconexion(int fd, t_log *logger,
-                                                   uint32_t mem_bytes) {
+                                                   uint32_t mem_bytes,
+                                                   uint32_t stick_base) {
   drenar_socket_hasta_cierre(fd);
+  km_sticks_desregistrar(stick_base, logger);
   notificar_memoria_scheduler(negativo_mem_stick(mem_bytes, logger), logger);
-  log_info(
-      logger,
-      "## Memory Stick desconectado (FD %d); notificada liberaci?n de %" PRIu32
-      " bytes",
-      fd, mem_bytes);
+  log_info(logger,
+           "## Memory Stick desconectado (FD %d); liberados %" PRIu32 " bytes",
+           fd, mem_bytes);
   close(fd);
 }
 
@@ -259,16 +306,31 @@ void km_procesar_conexion_cliente(int fd, t_log *logger,
   case OP_STICK: {
     uint32_t mem_bytes = 0;
     if (recv(fd, &mem_bytes, sizeof(uint32_t), MSG_WAITALL) <= 0) {
-      log_error(logger,
-                "Memory Stick: no se pudo leer cantidad de memoria (FD %d)",
-                fd);
+      log_error(logger, "Memory Stick: no se pudo leer tamaño (FD %d)", fd);
       close(fd);
       return;
     }
-    log_info(logger, "## Memory Stick conectado (FD %d), aporta %u bytes", fd,
-             mem_bytes);
+    uint32_t listen_port = 0;
+    if (recv(fd, &listen_port, sizeof(uint32_t), MSG_WAITALL) <= 0) {
+      log_error(logger, "Memory Stick: no se pudo leer listen_port (FD %d)", fd);
+      close(fd);
+      return;
+    }
+
+    /* Obtener IP del peer */
+    struct sockaddr_in peer;
+    socklen_t peer_len = sizeof(peer);
+    char peer_ip[INET_ADDRSTRLEN] = "127.0.0.1";
+    if (getpeername(fd, (struct sockaddr *)&peer, &peer_len) == 0) {
+      inet_ntop(AF_INET, &peer.sin_addr, peer_ip, sizeof(peer_ip));
+    }
+
+    log_info(logger, "## Memory Stick conectado (FD %d): %s:%u aporta %u bytes",
+             fd, peer_ip, listen_port, mem_bytes);
+
+    uint32_t stick_base = km_sticks_registrar(mem_bytes, listen_port, peer_ip, logger);
     notificar_memoria_scheduler(positivo_mem_stick(mem_bytes, logger), logger);
-    atender_memory_stick_hasta_desconexion(fd, logger, mem_bytes);
+    atender_memory_stick_hasta_desconexion(fd, logger, mem_bytes, stick_base);
     break;
   }
 

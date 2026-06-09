@@ -1,9 +1,12 @@
 #include "atencion_scheduler.h"
 
 #include "contexto_proceso/contexto_proceso.h"
+#include "memoria/km_segmentos.h"
+#include "memoria/km_sticks.h"
 
 #include <utils/protocolos.h>
 
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -207,9 +210,109 @@ static bool atender_finalizacion(t_buffer *buffer, t_log *logger) {
     return true;
 }
 
-static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, configKernelMemory *cfg,
-                                         t_log *logger, km_on_contexto_creado_fn on_contexto_creado) {
+static void enviar_respuesta_scheduler(int fd, op_code op, t_buffer *resp,
+                                       pthread_mutex_t *mtx_envio_sch) {
+    if (mtx_envio_sch != NULL) {
+        pthread_mutex_lock(mtx_envio_sch);
+    }
+    enviar_paquete(fd, op, resp);
+    if (mtx_envio_sch != NULL) {
+        pthread_mutex_unlock(mtx_envio_sch);
+    }
+}
+
+static bool atender_leer_memoria(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                                 pthread_mutex_t *mtx_envio_sch) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "LEER_MEMORIA")) {
+        return false;
+    }
+    if ((size_t)(buffer->size - buffer->offset) < 2 * sizeof(uint32_t)) {
+        log_error(logger, "LEER_MEMORIA: payload incompleto (pid=%u)", pid);
+        return false;
+    }
+
+    uint32_t dir_logica = buffer_read_uint32(buffer);
+    uint32_t tam = buffer_read_uint32(buffer);
+
+    char *datos = malloc(tam);
+    if (datos == NULL) {
+        log_error(logger, "LEER_MEMORIA: sin memoria para pid=%u tam=%u", pid, tam);
+        return false;
+    }
+
+    uint32_t dir_fisica = 0;
+    int ok = km_segmentos_traducir(pid, dir_logica, tam, cfg->segmentMaxSize, &dir_fisica, logger);
+    if (ok == 0) {
+        if (km_sticks_leer(dir_fisica, tam, datos, logger) != 0) {
+            log_error(logger, "LEER_MEMORIA: fallo al leer del stick (pid=%u dir=%u)", pid, dir_logica);
+            memset(datos, 0, tam);
+        }
+    } else {
+        memset(datos, 0, tam);
+    }
+
+    t_buffer *resp = buffer_create(sizeof(uint32_t) * 2 + tam);
+    buffer_add_uint32(resp, pid);
+    buffer_add_string(resp, tam, datos);
+    free(datos);
+
+    enviar_respuesta_scheduler(fd, OP_RESPUESTA_LECTURA, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+
+    log_info(logger, "## OP_LEER_MEMORIA: pid=%u dir=%u tam=%u → respondido", pid, dir_logica, tam);
+    return true;
+}
+
+static bool atender_escribir_memoria(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                                     pthread_mutex_t *mtx_envio_sch) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "ESCRIBIR_MEMORIA")) {
+        return false;
+    }
+    if ((size_t)(buffer->size - buffer->offset) < 2 * sizeof(uint32_t)) {
+        log_error(logger, "ESCRIBIR_MEMORIA: payload incompleto (pid=%u)", pid);
+        return false;
+    }
+
+    uint32_t dir_logica = buffer_read_uint32(buffer);
+    uint32_t tam = buffer_read_uint32(buffer);
+    if ((size_t)(buffer->size - buffer->offset) < tam) {
+        log_error(logger, "ESCRIBIR_MEMORIA: faltan datos (pid=%u tam=%u)", pid, tam);
+        return false;
+    }
+
+    char *datos = malloc(tam);
+    if (datos == NULL) {
+        log_error(logger, "ESCRIBIR_MEMORIA: sin memoria para pid=%u tam=%u", pid, tam);
+        return false;
+    }
+    buffer_read(buffer, datos, tam);
+
+    uint32_t dir_fisica = 0;
+    int ok = km_segmentos_traducir(pid, dir_logica, tam, cfg->segmentMaxSize, &dir_fisica, logger);
+    if (ok == 0) {
+        km_sticks_escribir(dir_fisica, tam, datos, logger);
+    }
+    free(datos);
+
+    t_buffer *resp = buffer_create(sizeof(uint32_t));
+    buffer_add_uint32(resp, pid);
+    enviar_respuesta_scheduler(fd, OP_OK_ESCRITURA, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+
+    log_info(logger, "## OP_ESCRIBIR_MEMORIA: pid=%u dir=%u tam=%u → confirmado", pid, dir_logica, tam);
+    return true;
+}
+
+static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, int fd, configKernelMemory *cfg,
+                                         t_log *logger, km_on_contexto_creado_fn on_contexto_creado,
+                                         pthread_mutex_t *mtx_envio_sch) {
     switch (op) {
+    case OP_LEER_MEMORIA:
+        return atender_leer_memoria(buffer, fd, cfg, logger, mtx_envio_sch);
+    case OP_ESCRIBIR_MEMORIA:
+        return atender_escribir_memoria(buffer, fd, cfg, logger, mtx_envio_sch);
     case OP_COPY_MEM:
         return atender_copy_mem(buffer, logger);
     case OP_MUTEX_CREATE:
@@ -242,7 +345,8 @@ static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, configKer
 }
 
 void km_atencion_scheduler_atender(int fd, configKernelMemory *cfg, t_log *logger,
-                                   km_on_contexto_creado_fn on_contexto_creado) {
+                                   km_on_contexto_creado_fn on_contexto_creado,
+                                   pthread_mutex_t *mtx_envio_sch) {
     while (1) {
         op_code op = 0;
         if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
@@ -254,7 +358,8 @@ void km_atencion_scheduler_atender(int fd, configKernelMemory *cfg, t_log *logge
             break;
         }
 
-        if (!procesar_operacion_scheduler(op, buffer, cfg, logger, on_contexto_creado)) {
+        if (!procesar_operacion_scheduler(op, buffer, fd, cfg, logger, on_contexto_creado,
+                                          mtx_envio_sch)) {
             buffer_destroy(buffer);
             break;
         }

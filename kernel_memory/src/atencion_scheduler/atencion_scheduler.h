@@ -4,6 +4,7 @@
 #include "config/config.h"
 
 #include <commons/log.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <utils/hello.h>
 
@@ -18,6 +19,7 @@ typedef void (*km_on_contexto_creado_fn)(uint32_t pid, t_log *logger);
  * Recibe operaciones con formato `enviar_paquete`: `[op_code][uint32 size][payload]`.
  */
 void km_atencion_scheduler_atender(int fd, configKernelMemory *cfg, t_log *logger,
-                                   km_on_contexto_creado_fn on_contexto_creado);
+                                   km_on_contexto_creado_fn on_contexto_creado,
+                                   pthread_mutex_t *mtx_envio_sch);
 
 #endif
