@@ -4,10 +4,7 @@
 #include <commons/log.h>
 #include <utils/protocolos.h>
 
-/**
- * Sincroniza el `t_ctx` del pid con los registros del PCB que envía la CPU
- * (mientras el módulo CPU siga usando `OP_PCB` en wire).
- */
-//void km_atencion_cpu_procesar_pcb(t_pcb *pcb, t_log *logger);
+/** Sincroniza el `t_ctx` del pid con los registros enviados por la CPU. */
+void km_atencion_cpu_actualizar_registros(uint32_t pid, t_registros regs, t_log *logger);
 
 #endif

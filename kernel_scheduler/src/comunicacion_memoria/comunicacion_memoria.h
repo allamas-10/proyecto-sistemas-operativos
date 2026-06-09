@@ -16,4 +16,7 @@ void* hilo_escucha_memoria(void* args);
 void pedir_lectura_a_memoria(int socket_memory, uint32_t pid, uint32_t dir, uint32_t tam);
 void solicitar_escritura_a_memoria(int socket_memory, uint32_t pid, uint32_t dir_logica, uint32_t tam, char* texto_a_escribir);
 
+/** Reenvía a Kernel Memory un paquete ya recibido (op + buffer con payload completo). */
+void reenviar_paquete_a_memoria(int socket_memory, op_code op, t_buffer *buffer);
+
 #endif

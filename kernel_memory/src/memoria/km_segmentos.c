@@ -8,13 +8,13 @@
 
 typedef struct {
     uint32_t pid;
-    uint32_t num_segmento;
+    uint32_t id_segmento;
     uint32_t base_fisica;
-    uint32_t limite;       /* tamaño en bytes */
+    uint32_t limite;
 } t_segmento;
 
-static t_list         *g_tabla = NULL;
-static pthread_mutex_t g_mtx   = PTHREAD_MUTEX_INITIALIZER;
+static t_list *g_tabla = NULL;
+static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 void km_segmentos_init(void) {
     pthread_mutex_lock(&g_mtx);
@@ -24,35 +24,45 @@ void km_segmentos_init(void) {
     pthread_mutex_unlock(&g_mtx);
 }
 
-static uint32_t contar_segmentos_pid_sin_lock(uint32_t pid) {
-    uint32_t count = 0;
+static t_segmento *buscar_segmento_sin_lock(uint32_t pid, uint32_t id_segmento) {
     for (int i = 0; i < list_size(g_tabla); i++) {
         t_segmento *s = list_get(g_tabla, i);
-        if (s->pid == pid) count++;
+        if (s->pid == pid && s->id_segmento == id_segmento) {
+            return s;
+        }
     }
-    return count;
+    return NULL;
 }
 
-uint32_t km_segmentos_crear(uint32_t pid, uint32_t tam, uint32_t base_fisica,
-                             uint32_t segment_max_size, t_log *logger) {
+uint32_t km_segmentos_crear(uint32_t pid, uint32_t id_segmento, uint32_t tam,
+                             uint32_t base_fisica, uint32_t segment_max_size, t_log *logger) {
     km_segmentos_init();
 
     t_segmento *seg = malloc(sizeof(t_segmento));
-    if (seg == NULL) return UINT32_MAX;
+    if (seg == NULL) {
+        return UINT32_MAX;
+    }
 
-    seg->pid         = pid;
+    seg->pid = pid;
+    seg->id_segmento = id_segmento;
     seg->base_fisica = base_fisica;
-    seg->limite      = tam;
+    seg->limite = tam;
 
     pthread_mutex_lock(&g_mtx);
-    seg->num_segmento = contar_segmentos_pid_sin_lock(pid);
+    if (buscar_segmento_sin_lock(pid, id_segmento) != NULL) {
+        pthread_mutex_unlock(&g_mtx);
+        free(seg);
+        log_error(logger, "Segmento duplicado: pid=%u id=%u", pid, id_segmento);
+        return UINT32_MAX;
+    }
+
     list_add(g_tabla, seg);
-    uint32_t dir_logica = seg->num_segmento * segment_max_size;
+    uint32_t dir_logica = id_segmento * segment_max_size;
     pthread_mutex_unlock(&g_mtx);
 
     log_info(logger,
-             "## Segmento creado: pid=%u seg=%u base_fisica=%u limite=%u dir_logica=%u",
-             pid, seg->num_segmento, base_fisica, tam, dir_logica);
+             "## PID: %u - Segmento Creado %u - Tamaño: %u (base_fisica=%u dir_logica=%u)",
+             pid, id_segmento, tam, base_fisica, dir_logica);
     return dir_logica;
 }
 
@@ -61,23 +71,16 @@ int km_segmentos_traducir(uint32_t pid, uint32_t dir_logica, uint32_t tam_acceso
                            t_log *logger) {
     km_segmentos_init();
 
-    uint32_t num_seg = dir_logica / segment_max_size;
-    uint32_t offset  = dir_logica % segment_max_size;
+    uint32_t id_seg = dir_logica / segment_max_size;
+    uint32_t offset = dir_logica % segment_max_size;
 
     pthread_mutex_lock(&g_mtx);
-    t_segmento *encontrado = NULL;
-    for (int i = 0; i < list_size(g_tabla); i++) {
-        t_segmento *s = list_get(g_tabla, i);
-        if (s->pid == pid && s->num_segmento == num_seg) {
-            encontrado = s;
-            break;
-        }
-    }
+    t_segmento *encontrado = buscar_segmento_sin_lock(pid, id_seg);
 
     if (encontrado == NULL) {
         pthread_mutex_unlock(&g_mtx);
         log_error(logger, "SEG_FAULT: pid=%u dir_logica=%u (segmento %u no existe)",
-                  pid, dir_logica, num_seg);
+                  pid, dir_logica, id_seg);
         return -1;
     }
 
@@ -96,6 +99,33 @@ int km_segmentos_traducir(uint32_t pid, uint32_t dir_logica, uint32_t tam_acceso
     return 0;
 }
 
+int km_segmentos_liberar(uint32_t pid, uint32_t id_segmento, uint32_t *out_base_fisica,
+                          uint32_t *out_tam, t_log *logger) {
+    km_segmentos_init();
+
+    pthread_mutex_lock(&g_mtx);
+    for (int i = 0; i < list_size(g_tabla); i++) {
+        t_segmento *s = list_get(g_tabla, i);
+        if (s->pid == pid && s->id_segmento == id_segmento) {
+            if (out_base_fisica != NULL) {
+                *out_base_fisica = s->base_fisica;
+            }
+            if (out_tam != NULL) {
+                *out_tam = s->limite;
+            }
+            list_remove(g_tabla, i);
+            free(s);
+            pthread_mutex_unlock(&g_mtx);
+            log_info(logger, "## Segmento liberado: pid=%u id=%u", pid, id_segmento);
+            return 0;
+        }
+    }
+    pthread_mutex_unlock(&g_mtx);
+
+    log_warning(logger, "MEM_FREE: pid=%u id=%u no encontrado", pid, id_segmento);
+    return -1;
+}
+
 void km_segmentos_liberar_proceso(uint32_t pid, t_log *logger) {
     km_segmentos_init();
     pthread_mutex_lock(&g_mtx);
@@ -103,4 +133,67 @@ void km_segmentos_liberar_proceso(uint32_t pid, t_log *logger) {
     list_remove_and_destroy_by_condition(g_tabla, _es_del_pid, free);
     pthread_mutex_unlock(&g_mtx);
     log_info(logger, "## Segmentos de pid=%u liberados", pid);
+}
+
+void km_segmentos_liberar_proceso_fisico(uint32_t pid, t_log *logger,
+                                          void (*cb)(uint32_t base, uint32_t tam, void *ud),
+                                          void *ud) {
+    km_segmentos_init();
+    pthread_mutex_lock(&g_mtx);
+    for (int i = list_size(g_tabla) - 1; i >= 0; i--) {
+        t_segmento *s = list_get(g_tabla, i);
+        if (s->pid != pid) {
+            continue;
+        }
+        if (cb != NULL) {
+            cb(s->base_fisica, s->limite, ud);
+        }
+        list_remove(g_tabla, i);
+        free(s);
+    }
+    pthread_mutex_unlock(&g_mtx);
+    log_info(logger, "## Segmentos físicos de pid=%u liberados", pid);
+}
+
+uint32_t km_segmentos_cantidad(uint32_t pid) {
+    km_segmentos_init();
+    pthread_mutex_lock(&g_mtx);
+    uint32_t count = 0;
+    for (int i = 0; i < list_size(g_tabla); i++) {
+        t_segmento *s = list_get(g_tabla, i);
+        if (s->pid == pid) {
+            count++;
+        }
+    }
+    pthread_mutex_unlock(&g_mtx);
+    return count;
+}
+
+uint32_t km_segmentos_dir_logica(uint32_t pid, uint32_t id_segmento, uint32_t segment_max_size) {
+    km_segmentos_init();
+    pthread_mutex_lock(&g_mtx);
+    t_segmento *s = buscar_segmento_sin_lock(pid, id_segmento);
+    pthread_mutex_unlock(&g_mtx);
+    return s != NULL ? id_segmento * segment_max_size : UINT32_MAX;
+}
+
+void km_segmentos_por_cada(uint32_t pid, void (*fn)(const t_info_segmento *info, void *ud), void *ud) {
+    if (fn == NULL) {
+        return;
+    }
+    km_segmentos_init();
+    pthread_mutex_lock(&g_mtx);
+    for (int i = 0; i < list_size(g_tabla); i++) {
+        t_segmento *s = list_get(g_tabla, i);
+        if (s->pid != pid) {
+            continue;
+        }
+        t_info_segmento info = {
+            .id_segmento = s->id_segmento,
+            .base_fisica = s->base_fisica,
+            .limite = s->limite,
+        };
+        fn(&info, ud);
+    }
+    pthread_mutex_unlock(&g_mtx);
 }

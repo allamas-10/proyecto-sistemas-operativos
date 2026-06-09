@@ -1,7 +1,9 @@
 #include "atencion_cliente.h"
 
 #include "atencion_cpu/atencion_cpu.h"
+#include "atencion_scheduler/atencion_scheduler.h"
 #include "contexto_proceso/contexto_proceso.h"
+#include "memoria/km_memoria_fisica.h"
 #include "memoria/km_sticks.h"
 #include "memoria/km_segmentos.h"
 
@@ -250,132 +252,8 @@ static void bucle_hasta_cierre(int fd, t_log *logger, const char *rol) {
 static void atender_kernel_scheduler(int fd, t_log *logger,
                                      configKernelMemory *cfg) {
   registrar_scheduler_fd(fd, logger);
-
-  while (1) {
-    op_code op;
-    if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
-      break;
-    }
-
-    if (op == OP_LEER_MEMORIA) {
-      uint32_t size = 0;
-      if (recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0) break;
-      t_buffer *buf = buffer_create(size);
-      if (buf == NULL) break;
-      if (recv(fd, buf->stream, size, MSG_WAITALL) <= 0) { buffer_destroy(buf); break; }
-
-      uint32_t pid       = buffer_read_uint32(buf);
-      uint32_t dir_logica = buffer_read_uint32(buf);
-      uint32_t tam        = buffer_read_uint32(buf);
-      buffer_destroy(buf);
-
-      char *datos = malloc(tam);
-      if (datos == NULL) break;
-
-      uint32_t dir_fisica = 0;
-      int ok = km_segmentos_traducir(pid, dir_logica, tam,
-                                     cfg->segmentMaxSize, &dir_fisica, logger);
-      if (ok == 0) {
-        if (km_sticks_leer(dir_fisica, tam, datos, logger) != 0) {
-          log_error(logger, "OP_LEER_MEMORIA: fallo al leer del stick (pid=%u dir=%u)", pid, dir_logica);
-          memset(datos, 0, tam);
-        }
-      } else {
-        /* SEG_FAULT — devolver ceros para no colgar al KS */
-        memset(datos, 0, tam);
-      }
-
-      t_buffer *resp = buffer_create(sizeof(uint32_t) * 2 + tam);
-      buffer_add_uint32(resp, pid);
-      buffer_add_string(resp, tam, datos);
-      free(datos);
-
-      pthread_mutex_lock(&g_mtx_envio_sch);
-      enviar_paquete(fd, OP_RESPUESTA_LECTURA, resp);
-      pthread_mutex_unlock(&g_mtx_envio_sch);
-      buffer_destroy(resp);
-
-      log_info(logger, "## OP_LEER_MEMORIA: pid=%u dir=%u tam=%u → respondido", pid, dir_logica, tam);
-      continue;
-    }
-
-    if (op == OP_ESCRIBIR_MEMORIA) {
-      uint32_t size = 0;
-      if (recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0) break;
-      t_buffer *buf = buffer_create(size);
-      if (buf == NULL) break;
-      if (recv(fd, buf->stream, size, MSG_WAITALL) <= 0) { buffer_destroy(buf); break; }
-
-      uint32_t pid        = buffer_read_uint32(buf);
-      uint32_t dir_logica  = buffer_read_uint32(buf);
-      uint32_t tam         = buffer_read_uint32(buf);
-      char *datos = malloc(tam);
-      if (datos == NULL) { buffer_destroy(buf); break; }
-      buffer_read(buf, datos, tam);
-      buffer_destroy(buf);
-
-      uint32_t dir_fisica = 0;
-      int ok = km_segmentos_traducir(pid, dir_logica, tam,
-                                     cfg->segmentMaxSize, &dir_fisica, logger);
-      if (ok == 0) {
-        km_sticks_escribir(dir_fisica, tam, datos, logger);
-      }
-      free(datos);
-
-      t_buffer *resp = buffer_create(sizeof(uint32_t));
-      buffer_add_uint32(resp, pid);
-      pthread_mutex_lock(&g_mtx_envio_sch);
-      enviar_paquete(fd, OP_OK_ESCRITURA, resp);
-      pthread_mutex_unlock(&g_mtx_envio_sch);
-      buffer_destroy(resp);
-
-      log_info(logger, "## OP_ESCRIBIR_MEMORIA: pid=%u dir=%u tam=%u → confirmado", pid, dir_logica, tam);
-      continue;
-    }
-
-    if (op == OP_CREAR_CONTEXTO_PROCESO) {
-      uint32_t size = 0;
-      if (recv(fd, &size, sizeof(uint32_t), MSG_WAITALL) <= 0) {
-        log_error(logger, "Error al recibir size de OP_CREAR_CONTEXTO_PROCESO");
-        break;
-      }
-
-      t_buffer *buffer = buffer_create(size);
-      if (buffer == NULL) {
-        log_error(logger,
-                  "No se pudo crear buffer para OP_CREAR_CONTEXTO_PROCESO");
-        break;
-      }
-      if (recv(fd, buffer->stream, size, MSG_WAITALL) <= 0) {
-        buffer_destroy(buffer);
-        log_error(logger,
-                  "Error al recibir payload de OP_CREAR_CONTEXTO_PROCESO");
-        break;
-      }
-
-      uint32_t pid = buffer_read_uint32(buffer);
-      char *ruta_rel = buffer_read_string(buffer);
-      buffer_destroy(buffer);
-
-      t_ctx *ctx = km_procesar_solicitud_crear_contexto_desde_scheduler(
-          pid, ruta_rel, cfg, logger);
-      free(ruta_rel);
-
-      if (ctx == NULL) {
-        log_error(logger, "No se pudo crear contexto para pid=%u", pid);
-      } else {
-        notificar_contexto_creado_scheduler(pid, logger);
-      }
-      continue;
-    }
-
-    log_warning(
-        logger,
-        "Operaci?n desde Kernel Scheduler no soportada (op=%d); cierro sesi?n",
-        (int)op);
-    break;
-  }
-
+  km_atencion_scheduler_atender(fd, cfg, logger, notificar_contexto_creado_scheduler,
+                                &g_mtx_envio_sch);
   desregistrar_scheduler_fd(fd, logger);
   log_info(logger, "Kernel Scheduler desconectado (FD %d)", fd);
   close(fd);
@@ -385,6 +263,7 @@ static void atender_memory_stick_hasta_desconexion(int fd, t_log *logger,
                                                    uint32_t mem_bytes,
                                                    uint32_t stick_base) {
   drenar_socket_hasta_cierre(fd);
+  km_memoria_fisica_desregistrar_stick(stick_base, mem_bytes, logger);
   km_sticks_desregistrar(stick_base, logger);
   notificar_memoria_scheduler(negativo_mem_stick(mem_bytes, logger), logger);
   log_info(logger,
@@ -448,10 +327,12 @@ void km_procesar_conexion_cliente(int fd, t_log *logger,
       inet_ntop(AF_INET, &peer.sin_addr, peer_ip, sizeof(peer_ip));
     }
 
-    log_info(logger, "## Memory Stick conectado (FD %d): %s:%u aporta %u bytes",
-             fd, peer_ip, listen_port, mem_bytes);
-
     uint32_t stick_base = km_sticks_registrar(mem_bytes, listen_port, peer_ip, logger);
+    km_memoria_fisica_registrar_stick(stick_base, mem_bytes, logger);
+
+    log_info(logger, "## Memory Stick de %u bytes Conectada (FD %d): %s:%u base_fisica=%u",
+             mem_bytes, fd, peer_ip, listen_port, stick_base);
+
     notificar_memoria_scheduler(positivo_mem_stick(mem_bytes, logger), logger);
     atender_memory_stick_hasta_desconexion(fd, logger, mem_bytes, stick_base);
     break;

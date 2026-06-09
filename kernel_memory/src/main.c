@@ -27,6 +27,8 @@ int main(int argc, char *argv[]) {
     km_contexto_inicializar_almacen();
     km_set_instruction_delay_ms(config_km.instructionDelay);
     log_info(logger,
+             "Logs: kernel_memory.log (este archivo) y procesos_terminados.log en el directorio de ejecución");
+    log_info(logger,
              "Config cargada: LOG_LEVEL=%s SEGMENT_MAX_SIZE=%u ALLOCATION_STRATEGY=%s INSTRUCTION_DELAY=%u "
              "COMPACTION_DELAY=%u SCRIPTS_BASEPATH=%s PORT=%s",
              config_km.logLevel, config_km.segmentMaxSize, config_km.allocationStrategy,
