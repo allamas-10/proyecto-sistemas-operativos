@@ -418,7 +418,6 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
 
         break;
     }
-
     default:
         
         log_error(logger, "Motivo de retorno desconocido para el pid %d", pcb->pid);
