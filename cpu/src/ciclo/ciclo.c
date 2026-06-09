@@ -1,4 +1,18 @@
+/*
+ * ciclo.c — implementa el ciclo de instrucción Fetch → Decode → Execute
+ * de la CPU simulada.
+ *
+ * Las instrucciones de acceso a memoria (MOV_IN, MOV_OUT) necesitan conectarse
+ * directamente a un Memory Stick. Para eso usan ms_direct.h, que se encarga de:
+ *   1. Pedir a Kernel Memory la traducción de dirección lógica → ip:port:offset
+ *   2. Conectarse al Memory Stick correspondiente y hacer la operación
+ *
+ * Las globals g_fd_km, g_pid_actual y g_cpu_id (definidas en cpu.c) son la
+ * forma de pasar esa info a las funciones execute sin cambiar su firma.
+ */
 #include "ciclo.h"
+#include "../ms_direct/ms_direct.h"
+#include "../cpu.h"
 #include <utils/hello.h>
 #include <string.h>
 #include <stdlib.h>
@@ -136,10 +150,101 @@ t_resultado_execute ejecutar_jnz(t_instruccion inst, t_registros* regs)
     return CONTINUAR;
 }
  
-// Instrucciones de memoria — pendientes de implementación real
 t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) { return CONTINUAR; }
-t_resultado_execute ejecutar_mov_in  (t_instruccion inst, t_registros* regs) { return CONTINUAR; }
-t_resultado_execute ejecutar_mov_out (t_instruccion inst, t_registros* regs) { return CONTINUAR; }
+
+/*
+ * MOV_IN reg_dato, reg_dir
+ *
+ * Lee sizeof(reg_dato) bytes desde la dirección lógica contenida en reg_dir
+ * y los guarda en reg_dato. La CPU accede al Memory Stick directamente:
+ *
+ *   1. Le pide a KM que traduzca la dirección lógica → ip:port:offset del MS.
+ *      KM usa la tabla de segmentos del proceso para hacer la traducción.
+ *
+ *   2. Se conecta al MS indicado y envía OP_MS_LEER con el offset y tamaño.
+ *
+ *   3. Guarda los bytes recibidos en el registro destino.
+ *
+ * Ejemplo: MOV_IN EAX, EBX
+ *   - EBX contiene la dirección lógica 0x100
+ *   - KM traduce 0x100 → MS en 127.0.0.1:9000, offset 256
+ *   - La CPU lee sizeof(EAX)=4 bytes del MS y los guarda en EAX
+ */
+t_resultado_execute ejecutar_mov_in(t_instruccion inst, t_registros* regs) {
+    // Obtener referencias a los registros destino (donde guardar) y fuente (dirección)
+    t_registro_ref ref_dato = obtener_registro(regs, inst.params[0]);
+    t_registro_ref ref_dir  = obtener_registro(regs, inst.params[1]);
+    if (ref_dato.ptr == NULL || ref_dir.ptr == NULL) return ERROR;
+
+    // Leer la dirección lógica desde el registro (puede ser uint8 o uint32 según el registro)
+    uint32_t dir_logica = 0;
+    memcpy(&dir_logica, ref_dir.ptr, ref_dir.tamanio);
+
+    // Paso 1: pedir a KM la traducción → ip, port y offset del MS
+    char     ip[INET_ADDRSTRLEN], port[8];
+    uint32_t offset = 0;
+    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_logica, ref_dato.tamanio,
+                         ip, port, &offset) != 0) {
+        log_error(logger, "## MOV_IN: SEG_FAULT pid=%u dir=%u", g_pid_actual, dir_logica);
+        return ERROR;
+    }
+
+    // Paso 2: conectar al MS y leer directamente, guardando en el registro destino
+    if (cpu_ms_leer(ip, port, offset, ref_dato.tamanio, ref_dato.ptr, g_cpu_id) != 0) {
+        log_error(logger, "## MOV_IN: error de lectura en MS %s:%s offset=%u", ip, port, offset);
+        return ERROR;
+    }
+
+    log_info(logger, "## MOV_IN: pid=%u dir_logica=%u → leído %u bytes desde %s:%s",
+             g_pid_actual, dir_logica, ref_dato.tamanio, ip, port);
+    return CONTINUAR;
+}
+
+/*
+ * MOV_OUT reg_dir, reg_dato
+ *
+ * Escribe sizeof(reg_dato) bytes del valor de reg_dato en la dirección
+ * lógica contenida en reg_dir. La CPU accede al Memory Stick directamente:
+ *
+ *   1. Le pide a KM que traduzca la dirección lógica → ip:port:offset del MS.
+ *
+ *   2. Se conecta al MS indicado y envía OP_MS_ESCRIBIR con offset, tamaño y datos.
+ *
+ * Ejemplo: MOV_OUT EBX, EAX
+ *   - EBX contiene la dirección lógica 0x100
+ *   - EAX contiene el valor a escribir
+ *   - KM traduce 0x100 → MS en 127.0.0.1:9000, offset 256
+ *   - La CPU escribe sizeof(EAX)=4 bytes en el MS
+ */
+t_resultado_execute ejecutar_mov_out(t_instruccion inst, t_registros* regs) {
+    // Obtener referencias: reg_dir contiene la dirección, reg_dato el valor a escribir
+    t_registro_ref ref_dir  = obtener_registro(regs, inst.params[0]);
+    t_registro_ref ref_dato = obtener_registro(regs, inst.params[1]);
+    if (ref_dir.ptr == NULL || ref_dato.ptr == NULL) return ERROR;
+
+    // Leer la dirección lógica desde el registro
+    uint32_t dir_logica = 0;
+    memcpy(&dir_logica, ref_dir.ptr, ref_dir.tamanio);
+
+    // Paso 1: pedir a KM la traducción → ip, port y offset del MS
+    char     ip[INET_ADDRSTRLEN], port[8];
+    uint32_t offset = 0;
+    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_logica, ref_dato.tamanio,
+                         ip, port, &offset) != 0) {
+        log_error(logger, "## MOV_OUT: SEG_FAULT pid=%u dir=%u", g_pid_actual, dir_logica);
+        return ERROR;
+    }
+
+    // Paso 2: conectar al MS y escribir directamente desde el registro fuente
+    if (cpu_ms_escribir(ip, port, offset, ref_dato.tamanio, ref_dato.ptr, g_cpu_id) != 0) {
+        log_error(logger, "## MOV_OUT: error de escritura en MS %s:%s offset=%u", ip, port, offset);
+        return ERROR;
+    }
+
+    log_info(logger, "## MOV_OUT: pid=%u dir_logica=%u → escrito %u bytes en %s:%s",
+             g_pid_actual, dir_logica, ref_dato.tamanio, ip, port);
+    return CONTINUAR;
+}
  
 // Syscalls
 t_resultado_execute ejecutar_mutex_create(t_instruccion inst, t_registros* regs) { return SYSCALL; }

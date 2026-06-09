@@ -55,7 +55,11 @@ typedef enum{
     OP_MS_OK_ESCRITURA,   // Memory Stick -> CPU: confirmacion de escritura exitosa
     OP_OK,                // confirmacion generica de conexion aceptada
     OP_CPU_PIDE_CONTEXTO, // CPU -> Kernel Memory: pide el contexto de ejecución a Memory (Registros,PC)
-    OP_CPU_ACTUALIZA_CONTEXTO // CPU -> Kernel memory: le devuelve a Memory el contexto de ejecución actualizado 
+    OP_CPU_ACTUALIZA_CONTEXTO, // CPU -> Kernel memory: le devuelve a Memory el contexto de ejecución actualizado
+    // CPU -> KM: pide traducir dir lógica a ip:port:offset del MS
+    // Envía: [uint32 pid][uint32 dir_logica][uint32 tam]
+    // Recibe: [int32 resultado (0=ok, -1=segfault)][char ip[16]][char port[8]][uint32 offset]
+    OP_TRADUCIR_DIRECCION
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */
