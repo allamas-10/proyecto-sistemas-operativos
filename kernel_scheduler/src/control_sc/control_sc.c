@@ -92,6 +92,7 @@ t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
   t_pcb* pcb = malloc(sizeof(t_pcb));
   pcb->pid = pid;
   pcb->prioridad_original = prioridad;
+  pcb->prioridad_actual = prioridad;
   pcb->estado = NEW;
 
   log_info(logger, "## (%d) Se crea el proceso en Estado: NEW", pcb->pid);
@@ -257,7 +258,21 @@ void* hilo_corto_plazo(void* args){
         enviar_paquete(cpu_libre->socket, OP_PROCESO, buffer);
         buffer_destroy(buffer);
 
+
+        bool necesita_quantum = false;
+
         if(strcmp(algoritmo_global, "RR") == 0){
+            necesita_quantum = true;
+        }
+        else if(strcmp(algoritmo_global, "CMN") == 0){
+            t_cola_ready* cola_del_proceso = list_get(lista_colas_multinivel, pcb_a_ejecutar->prioridad_actual);
+
+            if(strcmp(cola_del_proceso->algoritmo, "RR") == 0){
+                necesita_quantum = true;
+            }
+        }
+
+        if(necesita_quantum){
             iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, valor_quantum, temp_args->log_sc);
         }
     }
@@ -267,11 +282,29 @@ void* hilo_corto_plazo(void* args){
 
 t_pcb* planificar_segun_algoritmo(char* algoritmo){
 
-    pthread_mutex_lock(&mutex_READY);
-    //Como ahora desarrollamos fifo y RR se saca al ultimo de la cola
-    t_pcb* pcb = list_remove(cola_READY, 0);
-    pthread_mutex_unlock(&mutex_READY);
-    return pcb;
+    if(strcmp(algoritmo_global, "CMN") == 0){
+        for(int i=0; i < list_size(lista_colas_multinivel); i++){
+
+            t_cola_ready* cola_actual = list_get(lista_colas_multinivel, i);
+            pthread_mutex_lock(&cola_actual->mutex_cola);
+            if(!list_is_empty(cola_actual->procesos)){
+                t_pcb* pcb_elegido = list_remove(cola_actual->procesos, 0);
+                pthread_mutex_unlock(&cola_actual->mutex_cola);
+                return pcb_elegido;
+            }
+            pthread_mutex_unlock(&cola_actual->mutex_cola);
+        }
+        return NULL;
+    }
+    else{
+
+        pthread_mutex_lock(&mutex_READY);
+        //Como ahora desarrollamos fifo y RR se saca al ultimo de la cola
+        t_pcb* pcb = list_remove(cola_READY, 0);
+        pthread_mutex_unlock(&mutex_READY);
+        return pcb;
+    }
+
 }
 
 void* hilo_timer_quantum(void* args){
@@ -395,13 +428,7 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
     
     case OP_PROCESO_INTERRUPTED:
         buffer_destroy(buffer);
-        pcb->estado = READY;
-        pthread_mutex_lock(&mutex_READY);
-        list_add(cola_READY, pcb);
-        pthread_mutex_unlock(&mutex_READY);
-
-        log_info(logger, "## (%d) Pasa del estado EXEC al estado READY (Fin de Quantum)", pcb->pid);
-        sem_post(&sem_procesos_ready);
+        meter_en_ready(pcb, logger);
         break;
     case OP_SLEEP:
     case OP_STDIN:

@@ -161,6 +161,7 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         {
             char* path = buffer_read_string(buffer);
             uint32_t prioridad_nueva = buffer_read_uint32(buffer);
+            printf("la prioridad es %d\n", prioridad_nueva);
 
             manejar_creacion_proceso_syscall(path, prioridad_nueva, socket_memory, logger);
             free(path);
