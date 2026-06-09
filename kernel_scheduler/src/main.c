@@ -110,8 +110,11 @@ int main(int argc, char* argv[]) {
     pthread_create(&thread_corto_plazo, NULL, hilo_corto_plazo, &args_corto_plazo);
     pthread_detach(thread_corto_plazo);
 
+    static t_finalizador_args args_finalizador;
+    args_finalizador.socket_memory = fd_kernelmemory;
+    args_finalizador.logger = log_sc;
     pthread_t thread_finalizador;
-    pthread_create(&thread_finalizador, NULL, hilo_finalizador, &fd_kernelmemory);
+    pthread_create(&thread_finalizador, NULL, hilo_finalizador, &args_finalizador);
     pthread_detach(thread_finalizador);
 
     //Funcion para atender los modulos

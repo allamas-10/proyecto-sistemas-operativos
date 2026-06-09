@@ -108,6 +108,11 @@ void iniciar_estructuras(t_config* config_sc);
 void crear_proceso_inicial(char* path_inicial, int fd_kernelmemory, t_log* logger);
 void manejar_creacion_proceso_syscall(char* path, uint32_t prioridad, int socket_memory, t_log* logger);
 
+typedef struct {
+    int socket_memory;
+    t_log *logger;
+} t_finalizador_args;
+
 void* hilo_largo_plazo(void* args);
 void* hilo_corto_plazo(void* args);
 void* hilo_finalizador(void* args);

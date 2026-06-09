@@ -171,7 +171,13 @@ void manejar_creacion_proceso_syscall(char* path, uint32_t prioridad, int socket
 }
 
 void* hilo_finalizador(void* args){
-    int socket_memory = (int)(intptr_t) args;
+    t_finalizador_args *fin_args = (t_finalizador_args *)args;
+    if (fin_args == NULL) {
+        return NULL;
+    }
+    int socket_memory = fin_args->socket_memory;
+    t_log *logger = fin_args->logger;
+
     while(1){
 
         sem_wait(&sem_procesos_exit);
@@ -180,11 +186,21 @@ void* hilo_finalizador(void* args){
         t_pcb* pcb = list_remove(cola_EXIT, 0);
         pthread_mutex_unlock(&mutex_EXIT);
 
+        if (pcb == NULL) {
+            if (logger != NULL) {
+                log_error(logger, "hilo_finalizador: cola EXIT vacía tras sem_post");
+            }
+            continue;
+        }
+
         op_code op = OP_FINALIZACION_PROCESO;
 
         t_buffer* buffer = buffer_create(sizeof(uint32_t));
         buffer_add_uint32(buffer, pcb->pid);
 
+        if (logger != NULL) {
+            log_info(logger, "## Enviando OP_FINALIZACION_PROCESO a Kernel Memory: pid=%u", pcb->pid);
+        }
         enviar_paquete(socket_memory, op, buffer);
 
         buffer_destroy(buffer);
@@ -427,11 +443,24 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
 
 }
 
+static const char *nombre_tipo_io(io_tipo tipo) {
+    switch (tipo) {
+    case IO_SLEEP:  return "SLEEP";
+    case IO_STDIN:  return "STDIN";
+    case IO_STDOUT: return "STDOUT";
+    default:        return "DESCONOCIDO";
+    }
+}
+
 void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger, int socket_memory){
     t_interfaz_io* interfaz = buscar_interfaz_por_tipo(tipo_buscado);
 
     if(interfaz == NULL){
-        log_error(logger, "## Error: No hay ninguna interfaz de tipo %d conectada", tipo_buscado);
+        log_error(logger,
+                  "## Error: No hay interfaz IO de tipo %s (%d) conectada (pid=%u). "
+                  "Iniciá el módulo: ./bin/io io.config %s",
+                  nombre_tipo_io(tipo_buscado), (int)tipo_buscado, pcb->pid,
+                  nombre_tipo_io(tipo_buscado));
         return;
     }
 
