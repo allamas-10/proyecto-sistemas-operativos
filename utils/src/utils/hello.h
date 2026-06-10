@@ -59,7 +59,8 @@ typedef enum{
     // CPU -> KM: pide traducir dir lógica a ip:port:offset del MS
     // Envía: [uint32 pid][uint32 dir_logica][uint32 tam]
     // Recibe: [int32 resultado (0=ok, -1=segfault)][char ip[16]][char port[8]][uint32 offset]
-    OP_TRADUCIR_DIRECCION
+    OP_TRADUCIR_DIRECCION,
+    OP_PROCESO_SEG_FAULT
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */
