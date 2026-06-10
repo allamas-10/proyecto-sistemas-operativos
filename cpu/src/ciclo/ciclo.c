@@ -150,8 +150,49 @@ t_resultado_execute ejecutar_jnz(t_instruccion inst, t_registros* regs)
     return CONTINUAR;
 }
  
-t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) { return CONTINUAR; }
+t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) { 
+     
+    // 1. Obtener tamaño desde params[0] 
+    t_registro_ref ref_tam = obtener_registro(regs, inst.params[0]);
+    uint32_t tam = 0;
+    memcpy(&tam, ref_tam.ptr, ref_tam.tamanio);
+    if (ref_tam.ptr == NULL) return ERROR; // Chequeo si hay algun problema
 
+    uint32_t dir_origen = regs->SI;
+    uint32_t dir_destino = regs->DI;
+    
+    // 2. Buffer temporal
+    void* buffer = malloc(tam);
+
+    // 3. Leer desde SI
+    char ip_origen[INET_ADDRSTRLEN], port_origen[8];
+    uint32_t offset_origen = 0;
+    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_origen, tam,
+                     ip_origen, port_origen, &offset_origen) != 0) {
+        free(buffer);
+        return ERROR;
+    }
+    if (cpu_ms_leer(ip_origen, port_origen, offset_origen, tam, buffer, g_cpu_id) != 0) {
+        free(buffer);
+        return ERROR;
+    }
+
+    // 4. Escribir en DI
+    char ip_destino[INET_ADDRSTRLEN], port_destino[8];
+    uint32_t offset_destino = 0;
+    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_destino, tam,
+                     ip_destino, port_destino, &offset_destino) != 0) {
+        free(buffer);
+        return ERROR;
+    }
+    if (cpu_ms_escribir(ip_destino, port_destino, offset_destino, tam, buffer, g_cpu_id) != 0) {
+        free(buffer);
+        return ERROR;
+    }
+
+    free(buffer);
+    return CONTINUAR;
+}
 /*
  * MOV_IN reg_dato, reg_dir
  *
