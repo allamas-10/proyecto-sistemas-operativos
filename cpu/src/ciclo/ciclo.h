@@ -44,7 +44,8 @@ typedef enum {
 typedef enum {
     MOTIVO_INTERRUPCION,
     MOTIVO_SYSCALL,
-    MOTIVO_EXIT
+    MOTIVO_EXIT,
+    MOTIVO_SEG_FAULT
 } t_motivo_salida;
 
 typedef struct {

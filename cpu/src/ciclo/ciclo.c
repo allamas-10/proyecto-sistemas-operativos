@@ -154,9 +154,10 @@ t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) {
      
     // 1. Obtener tamaño desde params[0] 
     t_registro_ref ref_tam = obtener_registro(regs, inst.params[0]);
+    if (ref_tam.ptr == NULL) return ERROR; // Chequeo si hay algun problema
     uint32_t tam = 0;
     memcpy(&tam, ref_tam.ptr, ref_tam.tamanio);
-    if (ref_tam.ptr == NULL) return ERROR; // Chequeo si hay algun problema
+    
 
     uint32_t dir_origen = regs->SI;
     uint32_t dir_destino = regs->DI;
@@ -378,8 +379,17 @@ t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memo
             return resultado_ciclo;
         }
 
+        // Manejar SEG_FAULTS
+        if (resultado == ERROR) {
+            t_resultado_ciclo resultado_ciclo;
+            resultado_ciclo.motivo = MOTIVO_SEG_FAULT;
+            resultado_ciclo.inst = inst;
+            return resultado_ciclo;
+        }
+
+
         // Manejar syscalls y exit: retornar inst con params intactos para que el caller los use
-        if (resultado == SYSCALL || resultado == ERROR) {
+        if (resultado == SYSCALL) {
             t_resultado_ciclo resultado_ciclo;
             resultado_ciclo.inst = inst;
             if (inst.tipo == (t_tipo_instruccion)EXIT) {

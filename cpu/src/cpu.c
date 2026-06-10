@@ -228,6 +228,13 @@ int main(int argc, char *argv[]) {
                 buffer_destroy(buf);
                 break;
             }
+            case MOTIVO_SEG_FAULT: {
+                t_buffer* buf = buffer_create(sizeof(uint32_t));
+                buffer_add_uint32(buf, pid);
+                enviar_paquete(fd_scheduler, OP_PROCESO_SEG_FAULT, buf);
+                buffer_destroy(buf);
+                break;
+            }
         }
 
         // ciclo_instruccion conserva los params de la última instrucción para que
