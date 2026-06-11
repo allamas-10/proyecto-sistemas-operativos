@@ -164,34 +164,47 @@ t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) {
     
     // 2. Buffer temporal
     void* buffer = malloc(tam);
+    
 
     // 3. Leer desde SI
-    char ip_origen[INET_ADDRSTRLEN], port_origen[8];
-    uint32_t offset_origen = 0;
-    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_origen, tam,
-                     ip_origen, port_origen, &offset_origen) != 0) {
+    uint32_t cant_origen = 0;
+    t_tramo_ms* tramos_origen = cpu_traducir_dir_multi(g_fd_km, g_pid_actual, dir_origen, tam, &cant_origen);
+    if (tramos_origen == NULL) {
         free(buffer);
         return ERROR;
     }
-    if (cpu_ms_leer(ip_origen, port_origen, offset_origen, tam, buffer, g_cpu_id) != 0) {
-        free(buffer);
-        return ERROR;
+    uint32_t offset_buffer_origen = 0;
+        for (uint32_t i = 0; i < cant_origen; i++) {
+            if (cpu_ms_leer(tramos_origen[i].ip, tramos_origen[i].port, tramos_origen[i].offset, tramos_origen[i].tam,
+                    buffer + offset_buffer_origen, g_cpu_id) != 0) {
+                            free(buffer);
+                            free(tramos_origen);
+                            return ERROR;
     }
+        offset_buffer_origen += tramos_origen[i].tam;
+}
 
     // 4. Escribir en DI
-    char ip_destino[INET_ADDRSTRLEN], port_destino[8];
-    uint32_t offset_destino = 0;
-    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_destino, tam,
-                     ip_destino, port_destino, &offset_destino) != 0) {
+    uint32_t cant_destino = 0;
+    t_tramo_ms* tramos_destino = cpu_traducir_dir_multi(g_fd_km, g_pid_actual, dir_destino, tam, &cant_destino);
+    if (tramos_destino == NULL) {
         free(buffer);
+        free(tramos_origen);
         return ERROR;
     }
-    if (cpu_ms_escribir(ip_destino, port_destino, offset_destino, tam, buffer, g_cpu_id) != 0) {
-        free(buffer);
-        return ERROR;
+    uint32_t offset_buffer_destino = 0;
+        for (uint32_t i = 0; i < cant_destino; i++) {
+            if (cpu_ms_escribir(tramos_destino[i].ip, tramos_destino[i].port, tramos_destino[i].offset, tramos_destino[i].tam,
+                    buffer + offset_buffer_destino, g_cpu_id) != 0) {
+                            free(buffer);
+                            free(tramos_destino);
+                            return ERROR;
     }
-
+        offset_buffer_destino += tramos_destino[i].tam;
+}
     free(buffer);
+    free(tramos_origen);
+    free(tramos_destino);
     return CONTINUAR;
 }
 /*
