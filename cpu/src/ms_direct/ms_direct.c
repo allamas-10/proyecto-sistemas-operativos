@@ -107,3 +107,30 @@ int cpu_ms_escribir(const char *ip, const char *port, uint32_t offset,
 
     return 0;
 }
+
+
+t_tramo_ms* cpu_traducir_dir_multi(int fd_km, uint32_t pid, uint32_t dir_logica,
+                                    uint32_t tam, uint32_t *out_cant) {
+    enviar_cod_op(fd_km, OP_TRADUCIR_DIRECCION);
+    enviar_uint32(fd_km, pid);
+    enviar_uint32(fd_km, dir_logica);
+    enviar_uint32(fd_km, tam);
+
+    uint32_t cant_tramos;
+    recibir_uint32(fd_km, &cant_tramos);
+    *out_cant = cant_tramos;
+    t_tramo_ms* tramos = malloc(sizeof(t_tramo_ms) * cant_tramos);
+    if (cant_tramos == 0 || tramos == NULL) { // por si falla 
+    *out_cant = 0;
+    return NULL;
+    }
+
+    for (uint32_t i = 0; i < cant_tramos; i++) {
+    recv(fd_km, tramos[i].ip,   INET_ADDRSTRLEN, MSG_WAITALL);
+    recv(fd_km, tramos[i].port, 8,               MSG_WAITALL);
+    recibir_uint32(fd_km, &tramos[i].offset);
+    recibir_uint32(fd_km, &tramos[i].tam);
+    }
+
+    return tramos;
+}
