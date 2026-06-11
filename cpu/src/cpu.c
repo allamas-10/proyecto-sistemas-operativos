@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <semaphore.h>
+#include <pthread.h>
+#include "interrupciones/interrupciones.h"
 
 /* Definición de las variables globales declaradas en cpu.h */
 t_log*    logger;
@@ -60,30 +63,25 @@ int main(int argc, char *argv[]) {
 
     log_info(logger, "CPU %s conectada al Scheduler y Memory", cpu_id);
 
+    // Prepara el semaforo 
+    t_args_hilo_scheduler args_scheduler;
+    args_scheduler.fd_scheduler = fd_scheduler;
+    args_scheduler.hay_interrupcion = 0;
+    sem_init(&args_scheduler.sem_proceso_listo, 0, 0);
+    pthread_mutex_init(&args_scheduler.mutex_interrupcion, NULL);
+
+    pthread_t hilo_scheduler;
+    pthread_create(&hilo_scheduler, NULL, escuchar_scheduler, &args_scheduler);
+    pthread_detach(hilo_scheduler);
+
     // -------------------------------------------------------------------------
     // Loop principal: esperar un proceso del Scheduler, ejecutarlo, reportar
     // -------------------------------------------------------------------------
 
     while (1) {
-        // Bloqueamos hasta que el Scheduler nos mande algo.
-        op_code cod_op;
-        if (recv(fd_scheduler, &cod_op, sizeof(op_code), MSG_WAITALL) <= 0) {
-            log_error(logger, "Conexión perdida con Scheduler");
-            break;
-        }
-
-        if (cod_op != OP_PROCESO) {
-            log_warning(logger, "Op code inesperado: %d", cod_op);
-            continue;
-        }
-
-        // Recibir el PID del proceso que tenemos que ejecutar.
-        uint32_t size;
-        recv(fd_scheduler, &size, sizeof(uint32_t), MSG_WAITALL);
-        t_buffer* buffer = buffer_create(size);
-        recv(fd_scheduler, buffer->stream, size, MSG_WAITALL);
-        uint32_t pid = buffer_read_uint32(buffer);
-        buffer_destroy(buffer);
+        // Bloqueamos hasta que el Scheduler nos mande algo. Para eso utilizamos el semaforo de interrupciones
+        sem_wait(&args_scheduler.sem_proceso_listo);
+        uint32_t pid = args_scheduler.pid_a_ejecutar;
 
         log_info(logger, "## CPU %s recibió PID %u para ejecutar", cpu_id, pid);
 
