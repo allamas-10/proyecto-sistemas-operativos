@@ -11,6 +11,7 @@
  * forma de pasar esa info a las funciones execute sin cambiar su firma.
  */
 #include "ciclo.h"
+#include "../interrupciones/interrupciones.h"
 #include "../ms_direct/ms_direct.h"
 #include "../cpu.h"
 #include <utils/hello.h>
@@ -339,21 +340,12 @@ t_resultado_execute (*tabla_execute[])(t_instruccion, t_registros*) = {
  
 int check_interrupt(int fd_scheduler)
 {
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET(fd_scheduler, &set);
- 
-    struct timeval tv = {0, 0}; // no bloqueante
-    int retorno = select(fd_scheduler + 1, &set, NULL, NULL, &tv);
-    if (retorno > 0) {
-        op_code cod_op;
-        recv(fd_scheduler, &cod_op, sizeof(op_code), MSG_WAITALL);
-        if (cod_op == OP_INTERRUPT) {
-            return 1;
-        }
-    }
-    return 0;
-}
+    pthread_mutex_lock(&mutex_interrupcion);
+    int resultado = hay_interrupcion;
+    if (hay_interrupcion) hay_interrupcion = 0;
+    pthread_mutex_unlock(&mutex_interrupcion);
+    return resultado;
+} // lo cambie para que funcione con RR ya que, sino se generaba una condición de carrera 
 
 //Tabla de punteros a funciones execute
  
