@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coloquio SO — Memory Stick & Kernel Memory</title>
+  <style>
+    :root {
+      --azul:    #1a3a5c;
+      --azul2:   #2563a8;
+      --verde:   #1a6e3c;
+      --rojo:    #8b1a1a;
+      --naranja: #7c4a00;
+      --gris:    #f4f6f9;
+      --borde:   #d0d7e3;
+      --texto:   #1a1a2e;
+      --codigo:  #1e1e2e;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1.7;
+      color: var(--texto);
+      background: #fff;
+      max-width: 1000px;
+      margin: 0 auto;
+      padding: 40px 32px 80px;
+    }
+
+    /* ── PORTADA ── */
+    .portada {
+      text-align: center;
+      padding: 48px 0 40px;
+      border-bottom: 3px solid var(--azul);
+      margin-bottom: 40px;
+    }
+    .portada h1 { font-size: 2rem; color: var(--azul); margin-bottom: 8px; }
+    .portada .sub { font-size: 1rem; color: #555; margin-bottom: 4px; }
+    .portada .fecha { font-size: 0.85rem; color: #888; }
+
+    /* ── SECCIONES ── */
+    h2 {
+      font-size: 1.35rem;
+      color: var(--azul);
+      border-left: 5px solid var(--azul2);
+      padding: 6px 12px;
+      background: var(--gris);
+      border-radius: 0 6px 6px 0;
+      margin: 36px 0 16px;
+    }
+    h3 {
+      font-size: 1.05rem;
+      color: var(--azul2);
+      margin: 24px 0 10px;
+      border-bottom: 1px solid var(--borde);
+      padding-bottom: 4px;
+    }
+    h4 {
+      font-size: 0.95rem;
+      color: #333;
+      margin: 18px 0 8px;
+      font-weight: 700;
+    }
+
+    p { margin: 8px 0 12px; }
+
+    /* ── CÓDIGO ── */
+    pre {
+      background: var(--codigo);
+      color: #cdd6f4;
+      border-radius: 8px;
+      padding: 16px 20px;
+      overflow-x: auto;
+      font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+      font-size: 12.5px;
+      line-height: 1.6;
+      margin: 10px 0 16px;
+    }
+    code {
+      font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+      font-size: 12.5px;
+      background: #e8ecf5;
+      border-radius: 3px;
+      padding: 1px 5px;
+      color: #c0392b;
+    }
+
+    /* ── TABLAS ── */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0 18px;
+      font-size: 13px;
+    }
+    th {
+      background: var(--azul);
+      color: #fff;
+      padding: 8px 12px;
+      text-align: left;
+    }
+    td { padding: 7px 12px; border-bottom: 1px solid var(--borde); }
+    tr:nth-child(even) td { background: var(--gris); }
+
+    /* ── CAJAS ESPECIALES ── */
+    .box {
+      border-radius: 8px;
+      padding: 14px 18px;
+      margin: 14px 0;
+      border-left: 5px solid;
+    }
+    .box-azul   { background: #eaf1fb; border-color: var(--azul2); }
+    .box-verde  { background: #eaf7f0; border-color: var(--verde); }
+    .box-rojo   { background: #fbeaea; border-color: var(--rojo); }
+    .box-naranja{ background: #fff6e8; border-color: var(--naranja); }
+    .box strong { display: block; margin-bottom: 4px; }
+
+    /* ── FLUJO DE PASOS ── */
+    .pasos { margin: 10px 0 16px; padding-left: 0; list-style: none; }
+    .pasos li {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 8px;
+      align-items: flex-start;
+    }
+    .paso-num {
+      min-width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--azul2);
+      color: white;
+      font-weight: 700;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    /* ── WIRE FORMAT ── */
+    .wire {
+      display: flex;
+      gap: 0;
+      margin: 12px 0;
+      font-size: 11.5px;
+      font-family: monospace;
+      flex-wrap: wrap;
+    }
+    .wire-campo {
+      padding: 8px 10px;
+      border: 1px solid #999;
+      text-align: center;
+    }
+    .wire-campo .tipo { font-size: 10px; color: #888; display: block; }
+    .w-op   { background: #dbeafe; }
+    .w-size { background: #dcfce7; }
+    .w-data { background: #fef3c7; }
+    .w-cod  { background: #fce7f3; }
+
+    /* ── DIAGRAMA ASCII ── */
+    .diagrama {
+      background: #1a1a2e;
+      color: #a6e3a1;
+      border-radius: 8px;
+      padding: 20px 24px;
+      font-family: 'Cascadia Code', monospace;
+      font-size: 12px;
+      line-height: 1.8;
+      margin: 12px 0 18px;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    /* ── SEPARADOR ── */
+    hr { border: none; border-top: 2px solid var(--borde); margin: 36px 0; }
+
+    /* ── PRINT ── */
+    @media print {
+      body { padding: 20px; font-size: 12px; }
+      h2 { break-before: auto; }
+      pre, .diagrama { font-size: 11px; }
+      .box { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- PORTADA -->
+<div class="portada">
+  <h1>Memory Stick &amp; Kernel Memory</h1>
+  <div class="sub">TP Plug &amp; Pray — Sistemas Operativos UTN 1C2026</div>
+  <div class="sub">Guía completa para coloquio — rama <strong>KernelScheduler</strong></div>
+  <div class="fecha">Generado: Junio 2026</div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<h2>1. ¿Qué es el Memory Stick y de qué se encarga?</h2>
+
+<p>
+  El <strong>Memory Stick</strong> es la simulación de un módulo de RAM físico. En la vida real,
+  una RAM es un chip que simplemente guarda bytes y te los devuelve. Acá, cada proceso
+  <code>memory_stick</code> que ejecutás es exactamente eso: un pedazo de memoria física,
+  identificado por su tamaño, que escucha pedidos de lectura y escritura.
+</p>
+
+<div class="box box-azul">
+  <strong>Responsabilidad única:</strong>
+  El Memory Stick solo hace dos cosas: guardar bytes y devolverlos. No sabe de procesos,
+  no sabe de segmentos, no sabe de direcciones lógicas. Solo recibe <em>"escribí N bytes
+  en el offset X"</em> o <em>"dame N bytes desde el offset X"</em>, y lo hace.
+</div>
+
+<h3>1.1 Arranque del módulo</h3>
+
+<p>Se lanza desde la terminal con dos argumentos:</p>
+<pre>./memory_stick  memory_stick.config  4096</pre>
+
+<table>
+  <tr><th>Argumento</th><th>Qué es</th><th>Ejemplo</th></tr>
+  <tr><td><code>argv[1]</code></td><td>Ruta al archivo de configuración</td><td><code>memory_stick.config</code></td></tr>
+  <tr><td><code>argv[2]</code></td><td>Cantidad de bytes de RAM que aporta este stick</td><td><code>4096</code></td></tr>
+</table>
+
+<p>Lo primero que hace <code>main.c</code> es reservar esa memoria en el heap:</p>
+<pre>tam_total     = 4096;
+buffer_fisico = malloc(4096);   // &lt;-- esta es la RAM física simulada</pre>
+
+<p>
+  <code>buffer_fisico</code> es un array de bytes (<code>uint8_t*</code>) que representa los chips físicos.
+  Las "direcciones físicas" de este stick son los índices de ese array: offset 0, offset 1, offset 2… hasta offset 4095.
+</p>
+
+<h3>1.2 Archivo de configuración del Memory Stick</h3>
+
+<pre>LISTEN_PORT=7654          # puerto donde escucha pedidos de datos (CPUs o KM)
+LOG_LEVEL=INFO
+MEMORY_DELAY=1500         # milisegundos de espera antes de responder (latencia de hardware)
+KERNEL_MEMORY_IP=127.0.0.1
+KERNEL_MEMORY_PORT=3000   # dónde está el Kernel Memory para registrarse</pre>
+
+<h3>1.3 Qué hace el módulo paso a paso (secuencia de arranque)</h3>
+
+<ul class="pasos">
+  <li><span class="paso-num">1</span><span>Lee el config → sabe su delay, puerto, y dónde está KM.</span></li>
+  <li><span class="paso-num">2</span><span>Crea el logger (<code>memory_stick.log</code>).</span></li>
+  <li><span class="paso-num">3</span><span><code>malloc(tamaño)</code> → reserva su RAM física.</span></li>
+  <li><span class="paso-num">4</span><span>Se conecta a Kernel Memory y se registra enviando: su tamaño y su puerto de escucha.</span></li>
+  <li><span class="paso-num">5</span><span>Abre su propio servidor TCP en <code>LISTEN_PORT</code> y entra en un loop infinito aceptando conexiones.</span></li>
+  <li><span class="paso-num">6</span><span>Por cada conexión entrante lanza un <strong>hilo dedicado</strong> (<code>pthread_t</code>) para atender esa CPU en paralelo.</span></li>
+</ul>
+
+<div class="box box-verde">
+  <strong>Concurrencia:</strong>
+  El <code>main thread</code> solo acepta conexiones (<code>accept()</code>) y crea hilos.
+  Cada hilo atiende a una CPU/KM de forma independiente.
+  Los hilos son <em>detached</em>, es decir, se limpian solos al terminar sin que nadie haga <code>join()</code>.
+</div>
+
+<h3>1.4 Variables globales del módulo</h3>
+
+<table>
+  <tr><th>Variable</th><th>Tipo</th><th>Qué es</th></tr>
+  <tr><td><code>buffer_fisico</code></td><td><code>uint8_t*</code></td><td>La RAM física: array de bytes reservado con malloc</td></tr>
+  <tr><td><code>tam_total</code></td><td><code>uint32_t</code></td><td>Cuántos bytes tiene este stick en total</td></tr>
+  <tr><td><code>memory_delay_ms</code></td><td><code>uint32_t</code></td><td>Milisegundos de latencia antes de responder</td></tr>
+  <tr><td><code>logger</code></td><td><code>t_log*</code></td><td>Logger de so-commons</td></tr>
+  <tr><td><code>config</code></td><td><code>t_config*</code></td><td>Configuración de so-commons</td></tr>
+</table>
+
+<h3>1.5 Protocolo de atención de CPUs (y de KM haciéndose pasar por CPU)</h3>
+
+<p>Cuando alguien se conecta al puerto del stick, el hilo <code>atender_cpu()</code> hace:</p>
+
+<ul class="pasos">
+  <li><span class="paso-num">1</span><span><strong>Handshake:</strong> espera recibir <code>OP_CPU</code>. Si llega cualquier otra cosa, cierra la conexión.</span></li>
+  <li><span class="paso-num">2</span><span>Responde con <code>OP_OK</code> para confirmar la conexión.</span></li>
+  <li><span class="paso-num">3</span><span>Recibe el ID de la CPU: <code>[uint32 id_size][uint32 id_cpu]</code>. Logea: <em>"## CPU X Conectada"</em>.</span></li>
+  <li><span class="paso-num">4</span><span>Entra en un loop: espera <code>op_code</code> → atiende operación → repite.</span></li>
+  <li><span class="paso-num">5</span><span>Cuando <code>recv()</code> devuelve ≤ 0, la CPU se desconectó → cierra el socket y termina el hilo.</span></li>
+</ul>
+
+<h3>1.6 Operación de LECTURA (OP_MS_LEER)</h3>
+
+<p>Cuando el stick recibe <code>OP_MS_LEER</code>:</p>
+
+<div class="wire">
+  <div class="wire-campo w-op">OP_MS_LEER<span class="tipo">op_code (4b)</span></div>
+  <div class="wire-campo w-size">size=8<span class="tipo">uint32 (4b)</span></div>
+  <div class="wire-campo w-data">offset<span class="tipo">uint32 (4b)</span></div>
+  <div class="wire-campo w-data">cantidad_bytes<span class="tipo">uint32 (4b)</span></div>
+</div>
+
+<ol class="pasos">
+  <li><span class="paso-num">1</span><span>Lee <code>offset</code> y <code>cantidad_bytes</code> del buffer.</span></li>
+  <li><span class="paso-num">2</span><span>Valida: <code>offset + cantidad_bytes &lt;= tam_total</code>. Si no → error y cierra conexión.</span></li>
+  <li><span class="paso-num">3</span><span><code>usleep(memory_delay_ms * 1000)</code> → simula latencia de RAM (1500ms por defecto).</span></li>
+  <li><span class="paso-num">4</span><span>Logea: <em>"## Lectura de N bytes"</em>.</span></li>
+  <li><span class="paso-num">5</span><span>Copia los bytes: <code>buffer_fisico + offset</code> → buffer de respuesta.</span></li>
+  <li><span class="paso-num">6</span><span>Responde:</span></li>
+</ol>
+
+<div class="wire">
+  <div class="wire-campo w-op">OP_MS_LEER<span class="tipo">op_code (4b)</span></div>
+  <div class="wire-campo w-size">size=cantidad<span class="tipo">uint32 (4b)</span></div>
+  <div class="wire-campo w-data">bytes leídos<span class="tipo">N bytes</span></div>
+</div>
+
+<h3>1.7 Operación de ESCRITURA (OP_MS_ESCRIBIR)</h3>
+
+<p>Cuando el stick recibe <code>OP_MS_ESCRIBIR</code>:</p>
+
+<div class="wire">
+  <div class="wire-campo w-op">OP_MS_ESCRIBIR<span class="tipo">op_code (4b)</span></div>
+  <div class="wire-campo w-size">size=8+N<span class="tipo">uint32 (4b)</span></div>
+  <div class="wire-campo w-data">offset<span class="tipo">uint32 (4b)</span></div>
+  <div class="wire-campo w-data">cantidad_bytes<span class="tipo">uint32 (4b)</span></div>
+  <div class="wire-campo w-cod">datos a escribir<span class="tipo">N bytes</span></div>
+</div>
+
+<ol class="pasos">
+  <li><span class="paso-num">1</span><span>Lee offset, cantidad_bytes y los datos del buffer.</span></li>
+  <li><span class="paso-num">2</span><span>Valida: <code>offset + cantidad_bytes &lt;= tam_total</code>.</span></li>
+  <li><span class="paso-num">3</span><span><code>usleep(memory_delay_ms * 1000)</code> → latencia de RAM.</span></li>
+  <li><span class="paso-num">4</span><span><code>memcpy(buffer_fisico + offset, datos, cantidad_bytes)</code> → escribe en la RAM.</span></li>
+  <li><span class="paso-num">5</span><span>Logea: <em>"## Escritura de N bytes"</em>.</span></li>
+  <li><span class="paso-num">6</span><span>Responde <strong>solo el op_code</strong>, sin payload:</span></li>
+</ol>
+
+<div class="wire">
+  <div class="wire-campo w-op">OP_MS_OK_ESCRITURA<span class="tipo">op_code (4b) — sin más bytes</span></div>
+</div>
+
+<div class="box box-naranja">
+  <strong>Diferencia clave entre lectura y escritura en la respuesta:</strong>
+  La lectura usa <code>enviar_paquete()</code> → manda <code>[op_code][size][datos]</code>.
+  La escritura usa <code>enviar_cod_op()</code> → manda <strong>solo</strong> el op_code, sin size ni datos.
+  El receptor de la escritura tiene que saber esto para no intentar leer bytes adicionales.
+</div>
+
+<h3>1.8 Lo que el Memory Stick NO sabe y NO hace</h3>
+
+<div class="box box-rojo">
+  <strong>El Memory Stick es completamente ignorante de:</strong>
+  <ul style="margin-top:6px;padding-left:20px;">
+    <li>Qué proceso (PID) está accediendo a sus bytes</li>
+    <li>Qué significa la dirección lógica</li>
+    <li>Qué son los segmentos</li>
+    <li>Cuántos Memory Sticks hay en total</li>
+    <li>Qué parte de la memoria física global le corresponde a él</li>
+    <li>Qué pasa cuando se desconecta (BSOD)</li>
+  </ul>
+  Todo eso lo maneja Kernel Memory. El stick solo ve bytes y offsets.
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>2. Arquitectura general del sistema de memoria</h2>
+
+<div class="diagrama">
+┌─────────────────────────────────────────────────────────────────────┐
+│                         KERNEL MEMORY                               │
+│                         puerto 3000                                  │
+│                                                                     │
+│  ┌─────────────────┐    ┌──────────────────┐    ┌───────────────┐  │
+│  │  g_contextos    │    │   g_tabla        │    │   g_sticks    │  │
+│  │  (t_ctx por PID)│    │  (segmentos)     │    │  (sticks)     │  │
+│  │                 │    │  pid | seg | base │    │  base | size  │  │
+│  │  pid=1:         │    │  1   |  0  |  0  │    │  0    | 4096  │  │
+│  │   PC=5          │    │  1   |  1  | 256 │    │  4096 | 2048  │  │
+│  │   instrucciones │    │  2   |  0  | 512 │    └───────────────┘  │
+│  └─────────────────┘    └──────────────────┘                       │
+└──────────┬─────────────────────────┬───────────────────────────────┘
+           │ TCP socket              │ conexiones efímeras TCP
+           │ persistente             │ (abre, opera, cierra)
+           ▼                         ▼
+  ┌─────────────────┐     ┌──────────────────────────────┐
+  │ Kernel Scheduler│     │       Memory Sticks          │
+  │                 │     │                              │
+  │ ←OP_NOTIF_MEM   │     │  MS#1 puerto 7654            │
+  │ →OP_LEER_MEM    │     │  buffer_fisico[0..4095]      │
+  │ →OP_ESCRIBIR_MEM│     │                              │
+  │ →OP_CREAR_CTX   │     │  MS#2 puerto 7655            │
+  └─────────────────┘     │  buffer_fisico[0..2047]      │
+                          └──────────────────────────────┘
+  ┌─────────────────┐
+  │      CPU        │ ──→ KM puerto 3000 (fetch, contexto)
+  └─────────────────┘
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>3. Formato de mensaje en el cable (wire format)</h2>
+
+<p>Toda comunicación que usa <code>enviar_paquete()</code> sigue este esquema:</p>
+
+<div class="wire" style="font-size:13px;">
+  <div class="wire-campo w-op" style="flex:1">op_code<br/><span style="font-size:11px;color:#666">sizeof(op_code) bytes<br/>generalmente 4</span></div>
+  <div class="wire-campo w-size" style="flex:1">payload_size<br/><span style="font-size:11px;color:#666">uint32_t (4 bytes)<br/>cuántos bytes siguen</span></div>
+  <div class="wire-campo w-data" style="flex:3">payload<br/><span style="font-size:11px;color:#666">payload_size bytes<br/>datos específicos de cada operación</span></div>
+</div>
+
+<p>Los handshakes simples NO siguen este formato: mandan solo el <code>op_code</code> y esperan un <code>int32_t</code> de ACK.</p>
+
+<table>
+  <tr><th>op_code</th><th>Quién lo envía</th><th>A quién</th><th>Contenido del payload</th></tr>
+  <tr><td><code>OP_STICK</code></td><td>Memory Stick</td><td>KM</td><td>Solo handshake (no payload, luego envía uint32 size + uint32 port)</td></tr>
+  <tr><td><code>OP_NOTIF_MEMORIA</code></td><td>KM</td><td>KS</td><td><code>int32_t delta</code> (positivo=nuevo stick, negativo=stick muerto)</td></tr>
+  <tr><td><code>OP_CREAR_CONTEXTO_PROCESO</code></td><td>KS</td><td>KM</td><td><code>uint32 pid, uint32 len_ruta, bytes_ruta</code></td></tr>
+  <tr><td><code>OP_NOTIF_CONTEXTO_CREADO</code></td><td>KM</td><td>KS</td><td><code>uint32 pid</code></td></tr>
+  <tr><td><code>OP_FETCH_INSTRUCCION</code></td><td>CPU</td><td>KM</td><td><code>uint32 pid, uint32 pc</code></td></tr>
+  <tr><td><code>OP_CPU_PIDE_CONTEXTO</code></td><td>CPU</td><td>KM</td><td><code>uint32 pid</code></td></tr>
+  <tr><td><code>OP_CPU_ACTUALIZA_CONTEXTO</code></td><td>CPU</td><td>KM</td><td><code>uint32 pid, t_registros</code></td></tr>
+  <tr><td><code>OP_LEER_MEMORIA</code></td><td>KS</td><td>KM</td><td><code>uint32 pid, uint32 dir_logica, uint32 tam</code></td></tr>
+  <tr><td><code>OP_RESPUESTA_LECTURA</code></td><td>KM</td><td>KS</td><td><code>uint32 pid, uint32 tam, N bytes</code></td></tr>
+  <tr><td><code>OP_ESCRIBIR_MEMORIA</code></td><td>KS</td><td>KM</td><td><code>uint32 pid, uint32 dir_logica, uint32 tam, N bytes</code></td></tr>
+  <tr><td><code>OP_OK_ESCRITURA</code></td><td>KM</td><td>KS</td><td><code>uint32 pid</code></td></tr>
+  <tr><td><code>OP_MS_LEER</code></td><td>KM (o CPU)</td><td>Memory Stick</td><td><code>uint32 offset, uint32 tam</code></td></tr>
+  <tr><td><code>OP_MS_LEER</code> (resp.)</td><td>Memory Stick</td><td>KM (o CPU)</td><td><code>N bytes de datos</code></td></tr>
+  <tr><td><code>OP_MS_ESCRIBIR</code></td><td>KM (o CPU)</td><td>Memory Stick</td><td><code>uint32 offset, uint32 tam, N bytes</code></td></tr>
+  <tr><td><code>OP_MS_OK_ESCRITURA</code></td><td>Memory Stick</td><td>KM (o CPU)</td><td>Sin payload (solo el op_code)</td></tr>
+</table>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>4. Flujo 1 — Registro del Memory Stick en KM</h2>
+
+<div class="box box-azul">
+  <strong>¿Cuándo ocurre?</strong> Cuando se lanza el proceso memory_stick. Es lo primero que hace antes de atender cualquier pedido.
+</div>
+
+<div class="diagrama">Memory Stick                          Kernel Memory
+─────────────                          ─────────────
+main(): tam=4096, buffer=malloc(4096)
+
+conectar_a_kernel_memory(4096):
+
+TCP connect ─────────────────────────→ accept() → hilo nuevo → km_procesar_conexion_cliente()
+
+ENVÍA: [OP_STICK]         ──────────→ recv(op)   → switch(op): case OP_STICK
+RECIBE: [int32_t ack=0]   ←────────── send(ack=0)
+
+ENVÍA: [uint32_t 4096]    ──────────→ recv(mem_bytes=4096)
+ENVÍA: [uint32_t 7654]    ──────────→ recv(listen_port=7654)
+
+                                       getpeername() → peer_ip="127.0.0.1"
+
+                                       km_sticks_registrar(4096, 7654, "127.0.0.1"):
+                                         base = 0  (primer stick)
+                                         g_sticks.add({base=0, size=4096, ip, port})
+                                         return 0
+
+                                       notificar_memoria_scheduler(+4096):
+                                         ENVÍA A KS: [OP_NOTIF_MEMORIA][4][int32=+4096]
+
+LOG: "## Conectado a Kernel Memory"    atender_memory_stick_hasta_desconexion():
+                                         drenar_socket() → bloqueado esperando cierre
+
+iniciar_servidor_memory_stick():
+  bind(7654) → listen() → loop:
+    accept() → pthread_create(atender_cpu)
+</div>
+
+<h3>¿Qué pasa si se conecta un segundo Memory Stick de 2048 bytes?</h3>
+<pre>km_sticks_registrar(2048, 7655, "127.0.0.1"):
+  base = stick_anterior.base + stick_anterior.size = 0 + 4096 = 4096
+  g_sticks.add({base=4096, size=2048, ip, port="7655"})
+  return 4096</pre>
+
+<p>
+  Así la memoria física global queda: bytes 0–4095 en el stick del puerto 7654,
+  bytes 4096–6143 en el stick del puerto 7655. Desde afuera parecen un espacio continuo.
+</p>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>5. Flujo 2 — Creación de proceso (KS → KM)</h2>
+
+<div class="box box-azul">
+  <strong>¿Cuándo ocurre?</strong> Cuando el KS recibe un syscall INIT_PROC de la CPU y necesita que KM cree el contexto de ejecución del proceso.
+</div>
+
+<div class="diagrama">Kernel Scheduler                       Kernel Memory
+────────────────                       ─────────────
+ENVÍA: [OP_CREAR_CONTEXTO_PROCESO]
+       [size]
+       [uint32 pid=1]       ─────────→ recv(pid=1)
+       [uint32 len=15]                 recv(len=15)
+       ["suma_ax_bx.txt"]   ─────────→ recv(15 bytes)
+
+                                       ruta_abs = SCRIPTS_BASEPATH + "/" + ruta_rel
+                                                = "/home/utnso/suma_ax_bx.txt"
+
+                                       ctx_crear(pid=1)
+                                       ctx_cargar_instrucciones_desde_archivo():
+                                         abre el archivo
+                                         lee línea por línea → instrucciones[]
+                                         cant_instrucciones = N
+
+                                       g_contextos.add(ctx)
+
+                                       notificar_contexto_creado_scheduler(pid=1):
+RECIBE: [OP_NOTIF_CONTEXTO_CREADO]  ←── ENVÍA: [OP_NOTIF_CONTEXTO_CREADO][4][uint32=1]
+        [4][uint32 pid=1]
+
+KS mueve proceso de NEW → READY
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>6. Flujo 3 — CPU pide contexto y hace fetch</h2>
+
+<div class="diagrama">CPU                                    Kernel Memory
+───                                    ─────────────
+(inicio de quantum, proceso pid=1)
+
+ENVÍA: [OP_CPU_PIDE_CONTEXTO]
+       [uint32 pid=1]        ─────────→ ctx = g_contextos.buscar(pid=1)
+                                        size = sizeof(t_registros) = 44 bytes
+
+RECIBE: [uint32 size=44]    ←───────── ENVÍA: [uint32 size=44]
+        [44 bytes t_registros]          ENVÍA: [44 bytes registros: PC=0, AX=0...]
+
+CPU tiene PC=0, empieza fetch:
+
+ENVÍA: [OP_FETCH_INSTRUCCION]
+       [uint32 pid=1]        ─────────→ usleep(INSTRUCTION_DELAY=500ms)
+       [uint32 pc=0]                    linea = instrucciones[0] = "SET AX 5"
+
+RECIBE: [uint32 total_size]  ←───────── ENVÍA: [uint32 total]
+        [uint32 str_len]                        [uint32 str_len]
+        [bytes "SET AX 5\0"]                   [bytes de la instrucción]
+
+CPU decodifica y ejecuta "SET AX 5" → AX = 5
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>7. Flujo 4 — Lectura de memoria (KS → KM → Memory Stick)</h2>
+
+<div class="box box-azul">
+  <strong>¿Cuándo ocurre?</strong> Cuando la CPU ejecuta MOV_IN (leer desde memoria al registro), o cuando hay una syscall STDIN/STDOUT que necesita los datos del proceso en memoria.
+</div>
+
+<h3>Paso A: KS pide la lectura a KM</h3>
+
+<div class="diagrama">Kernel Scheduler                       Kernel Memory
+────────────────                       ─────────────
+ENVÍA: [OP_LEER_MEMORIA]
+       [size=12]
+       [uint32 pid=1]        ─────────→ recv todo el payload
+       [uint32 dir_logica=5]
+       [uint32 tam=4]
+</div>
+
+<h3>Paso B: KM traduce la dirección lógica → física (MMU)</h3>
+
+<pre>// Fórmula del enunciado:
+num_segmento = dir_logica / SEGMENT_MAX_SIZE = 5 / 256 = 0
+offset       = dir_logica % SEGMENT_MAX_SIZE = 5 % 256 = 5
+
+// Busca en g_tabla: {pid=1, num_seg=0, base_fisica=0, limite=256}
+// Verifica: offset(5) + tam(4) = 9 ≤ limite(256) → OK
+
+dir_fisica = base_fisica(0) + offset(5) = 5</pre>
+
+<div class="box box-rojo">
+  <strong>SEG_FAULT:</strong> Si <code>offset + tam &gt; limite</code> o si el segmento no existe para ese pid,
+  KM devuelve ceros al KS y no va al stick. Loguea el error como SEG_FAULT.
+</div>
+
+<h3>Paso C: KM conecta al stick y pide los bytes</h3>
+
+<div class="diagrama">Kernel Memory                          Memory Stick (puerto 7654)
+─────────────                          ──────────────────────────
+// buscar_stick_para(dir_fisica=5, tam=4):
+//   stick {base=0, size=4096} → 0 ≤ 5 < 4096 → encontrado
+//   offset_en_stick = 5 - 0 = 5
+
+stick_conectar("127.0.0.1", "7654"):
+TCP connect              ─────────────→ accept() → hilo atender_cpu()
+
+ENVÍA: [OP_CPU]          ─────────────→ recv(OP_CPU) == OP_CPU → ok
+RECIBE: [OP_OK]          ←──────────── ENVÍA: [OP_OK]
+
+ENVÍA: [uint32 id_size=4]─────────────→ recv(id_size=4)
+ENVÍA: [uint32 km_id=0]  ─────────────→ recv(id=0)
+                                         LOG: "## CPU 0 Conectada"
+
+// Enviar pedido de lectura:
+ENVÍA: [OP_MS_LEER]
+       [uint32 size=8]   ─────────────→ recv(op=OP_MS_LEER)
+       [uint32 offset=5]                recv(size=8) → buffer_entrada
+       [uint32 tam=4]                   extrae offset=5, tam=4
+
+                                         // Validación: 5+4=9 ≤ tam_total=4096 → OK
+                                         usleep(1500 * 1000)  // 1.5 segundos de latencia
+                                         LOG: "## Lectura de 4 bytes"
+
+                                         // Lee buffer_fisico[5..8]
+RECIBE: [OP_MS_LEER]     ←──────────── ENVÍA: [OP_MS_LEER][size=4][4 bytes de datos]
+        [uint32 size=4]
+        [4 bytes]
+
+close(fd)  // conexión efímera: se cierra al terminar
+</div>
+
+<h3>Paso D: KM responde al KS</h3>
+
+<div class="diagrama">Kernel Memory                          Kernel Scheduler
+─────────────                          ────────────────
+ENVÍA: [OP_RESPUESTA_LECTURA]
+       [size]
+       [uint32 pid=1]        ─────────→ recibe y procesa los datos
+       [uint32 tam=4]
+       [4 bytes de datos]
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>8. Flujo 5 — Escritura en memoria (KS → KM → Memory Stick)</h2>
+
+<div class="diagrama">Kernel Scheduler                       Kernel Memory
+────────────────                       ─────────────
+ENVÍA: [OP_ESCRIBIR_MEMORIA]
+       [size]
+       [uint32 pid=1]        ─────────→ recv todo
+       [uint32 dir_logica=5]
+       [uint32 tam=4]
+       [4 bytes de datos]
+
+                                       // MMU: misma traducción que en lectura
+                                       // dir_fisica = 5
+
+                                       // stick_conectar() → misma danza handshake
+                                       // offset_en_stick = 5
+
+Kernel Memory                          Memory Stick
+─────────────                          ────────────
+ENVÍA: [OP_MS_ESCRIBIR]
+       [size=8+4]            ─────────→ recv(OP_MS_ESCRIBIR)
+       [uint32 offset=5]                recv(size), extrae offset=5, tam=4, datos
+       [uint32 tam=4]
+       [4 bytes datos]                  // Validación → OK
+                                         usleep(1500ms)
+                                         memcpy(buffer_fisico+5, datos, 4)
+                                         LOG: "## Escritura de 4 bytes"
+
+RECIBE: [OP_MS_OK_ESCRITURA] ←───────── ENVÍA: [OP_MS_OK_ESCRITURA]  ← solo el op_code, sin size
+
+close(fd)
+
+Kernel Memory                          Kernel Scheduler
+─────────────                          ────────────────
+ENVÍA: [OP_OK_ESCRITURA]
+       [size=4]              ─────────→ OK, escritura confirmada
+       [uint32 pid=1]
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>9. Flujo 6 — Actualización de contexto (CPU → KM)</h2>
+
+<div class="diagrama">CPU                                    Kernel Memory
+───                                    ─────────────
+(fin de quantum o interrupción)
+
+ENVÍA: [OP_CPU_ACTUALIZA_CONTEXTO]
+       [uint32 pid=1]        ─────────→ recv(pid=1)
+       [44 bytes t_registros]           recv(registros: PC=7, AX=5, ...)
+
+                                        ctx->registros = regs   (actualiza en memoria)
+                                        LOG: "## Contexto actualizado: pid=1 PC=7"
+
+RECIBE: [int32_t ack=0]     ←───────── ENVÍA: [int32_t 0]
+</pre>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>10. Flujo 7 — Memory Stick se desconecta → BSOD</h2>
+
+<div class="box box-rojo">
+  <strong>¿Cuándo ocurre?</strong> Si el proceso memory_stick muere (kill, crash, Ctrl+C).
+  Este evento debe provocar que el KS haga BSOD y finalice todos los procesos.
+</div>
+
+<div class="diagrama">Memory Stick          Kernel Memory                 Kernel Scheduler
+────────────          ─────────────                 ────────────────
+MUERE / se cierra
+  → socket TCP se cierra
+
+                      drenar_socket_hasta_cierre():
+                        recv() devuelve 0 (EOF)   ← detecta la desconexión
+
+                      km_sticks_desregistrar(base=0):
+                        g_sticks.remove({base=0})
+
+                      notificar_memoria_scheduler(-4096):
+                        ENVÍA: [OP_NOTIF_MEMORIA][4][int32=-4096] ──→ KS recibe delta negativo
+                                                                       → BSOD: finalizar todo
+
+                      LOG: "## Memory Stick desconectado; liberados 4096 bytes"
+                      close(fd)   // cierra el socket del registro
+</div>
+
+<div class="box box-naranja">
+  <strong>Nota de implementación:</strong>
+  El enum tiene <code>OP_NOTIF_BSOD</code> definido, pero en el código actual el BSOD
+  se señaliza con un delta negativo en <code>OP_NOTIF_MEMORIA</code>. El KS debe interpretar
+  ese delta negativo como señal de corrupción.
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>11. Estructura interna de Kernel Memory (resumen de componentes)</h2>
+
+<table>
+  <tr><th>Archivo</th><th>Responsabilidad</th></tr>
+  <tr><td><code>main.c</code></td><td>Inicializa config, logger, contextos, lanza el servidor multihilo</td></tr>
+  <tr><td><code>servidor/servidor.c</code></td><td>Servidor TCP con <code>poll()</code>: acepta conexiones y lanza hilos para cada cliente</td></tr>
+  <tr><td><code>servidor/atencion_cliente.c</code></td><td>Dispatch por tipo de cliente: OP_CPU / OP_SCH / OP_STICK / OP_SWAP</td></tr>
+  <tr><td><code>contexto_proceso/contexto_proceso.c</code></td><td>CRUD de contextos de ejecución (t_ctx): registros + instrucciones por PID</td></tr>
+  <tr><td><code>memoria/km_segmentos.c</code></td><td>Tabla de segmentos: traducción dirección lógica → física (MMU), SEG_FAULT</td></tr>
+  <tr><td><code>memoria/km_sticks.c</code></td><td>Registro de Memory Sticks, cálculo de bases, leer/escribir con conexiones efímeras</td></tr>
+  <tr><td><code>config/config.c</code></td><td>Carga y parseo del archivo kernel_memory.config</td></tr>
+</table>
+
+<h3>Estructura t_registros (44 bytes totales)</h3>
+
+<table>
+  <tr><th>Campo</th><th>Tipo</th><th>Bytes</th><th>Qué es</th></tr>
+  <tr><td><code>PC</code></td><td>uint32</td><td>4</td><td>Program Counter — próxima instrucción a ejecutar</td></tr>
+  <tr><td><code>AX, BX, CX, DX</code></td><td>uint8 × 4</td><td>4</td><td>Registros de 8 bits de propósito general</td></tr>
+  <tr><td><code>EAX, EBX, ECX, EDX</code></td><td>uint32 × 4</td><td>16</td><td>Registros de 32 bits de propósito general</td></tr>
+  <tr><td><code>SI, DI</code></td><td>uint32 × 2</td><td>8</td><td>Registros de índice (source, destination)</td></tr>
+</table>
+
+<!-- ══════════════════════════════════════════════════════════════ -->
+<hr />
+<h2>12. Puntos clave para el coloquio</h2>
+
+<div class="box box-verde">
+  <strong>1. El espacio físico global es la suma de todos los sticks.</strong>
+  KM asigna bases contiguamente. Si hay dos sticks de 4096 y 2048 bytes,
+  el espacio físico global tiene 6144 bytes: 0–4095 en stick #1, 4096–6143 en stick #2.
+  La base la asigna KM, no el stick.
+</div>
+
+<div class="box box-verde">
+  <strong>2. Las conexiones de KM al stick son efímeras (una por operación).</strong>
+  KM no mantiene una conexión abierta con el stick. Cada vez que necesita leer o escribir,
+  abre una conexión TCP nueva, hace la operación, cierra. Esto permite que múltiples hilos
+  de KM accedan al mismo stick en paralelo (aunque el stick los serializa en hilos separados).
+</div>
+
+<div class="box box-verde">
+  <strong>3. KM se hace pasar por CPU ante el stick.</strong>
+  Usa el handshake <code>OP_CPU</code> con <code>km_id=0</code>.
+  El stick no puede distinguir si es una CPU real o el Kernel Memory.
+</div>
+
+<div class="box box-verde">
+  <strong>4. La MMU vive en KM.</strong>
+  La traducción dirección lógica → física la hace KM usando la tabla de segmentos.
+  El stick solo recibe offsets físicos. La CPU nunca habla directamente al stick
+  en la implementación actual (todo va por KS → KM → stick).
+</div>
+
+<div class="box box-verde">
+  <strong>5. Cuando el stick muere, KM avisa al KS con delta negativo.</strong>
+  El KS debe interpretarlo como BSOD y finalizar todos los procesos activos.
+</div>
+
+<div class="box box-rojo">
+  <strong>6. Sin memory_delay la simulación no es realista.</strong>
+  El <code>MEMORY_DELAY</code> es fundamental: simula que la RAM tiene latencia.
+  Se aplica ANTES de responder, tanto en lectura como en escritura.
+  Si es 0, las operaciones son instantáneas.
+</div>
+
+<div class="box box-naranja">
+  <strong>7. La conexión de registro del stick a KM es persistente y de un solo sentido.</strong>
+  El stick se conecta, manda sus datos, y luego ese socket queda abierto pero sin uso.
+  KM drena ese socket (descarta lo que llegue) y usa el cierre del socket como señal
+  de que el stick murió. Es un "keepalive implícito": mientras el socket vive, el stick vive.
+</div>
+
+<hr/>
+<p style="text-align:center;color:#888;font-size:12px;margin-top:32px;">
+  TP Plug &amp; Pray — SO UTN 1C2026 — Generado automáticamente para coloquio
+</p>
+
+</body>
+</html>

@@ -9,55 +9,59 @@
 #include <string.h>
 #include <unistd.h>
 #include <utils/protocolos.h>
-
-typedef enum {
-  OP_CPU,
-  OP_SCH,
-  OP_STICK,
-  OP_SWAP,
-  OP_PROCESO,
-  OP_INTERRUPT,
-  OP_PROCESO_INTERRUPTED,
-  OP_PROCESO_EXIT,
-  OP_MUTEX_CREATE,
-  OP_MUTEX_LOCK,
-  OP_MUTEX_UNLOCK,
-  OP_SLEEP,
-  OP_STDOUT,
-  OP_STDIN,
-  OP_MEM_ALLOC,
-  OP_MEM_FREE,
-  OP_IO,
-  OP_FIN,
-  OP_FIN_CON_DATOS,
-  OP_FINALIZACION_PROCESO,
-  /** Kernel Scheduler → Kernel Memory: crear contexto de ejecución (PID + ruta relativa al base). */
-  OP_CREAR_CONTEXTO_PROCESO,
-  /** Kernel Memory → Kernel Scheduler: variación de memoria por memory stick (`int32_t` en wire). */
-  OP_NOTIF_MEMORIA,
-  // Kernel Memory -> Kernel Scheduler: si hay corrupcion de memoria
-  OP_NOTIF_BSOD,
-  // CPU -> Kernel_Scheduler: creacion de nuevo proceso
-  OP_INIT_PROC,
-  /** Kernel Memory → Kernel Scheduler: contexto de ejecución listo (`uint32_t` pid en payload). */
-  OP_NOTIF_CONTEXTO_CREADO,
-  // kernel memory -> kernel scheduler: le envia los datos leidos en la direccion solicitada
-  OP_RESPUESTA_LECTURA,
-  // kernel scheduler -> kernel memory: le envia los datos para escribir en memoria
-  OP_ESCRIBIR_MEMORIA,
-  // kernel memory -> kernel scheduler: le envia que pudo escribir los datos correctamente
-  OP_OK_ESCRITURA,
-  // Kernel scheduler -> kernel memory: operacion para leer y mandar bytes para mostrarlo por IO
-  OP_LEER_MEMORIA,
-  OP_FETCH_INSTRUCCION, // CPU -> Kernel Memory: hacer el fetch
-  OP_MS_LEER,           // CPU -> Memory Stick: {dir_fisica uint32, tam uint32} -> responde bytes
-  OP_MS_ESCRIBIR,       // CPU -> Memory Stick: {dir_fisica uint32, tam uint32, datos} -> responde OP_MS_OK_ESCRITURA
-  OP_MS_OK_ESCRITURA,   // Memory Stick -> CPU: confirmacion de escritura exitosa
-  OP_OK,                // confirmacion generica de conexion aceptada
-  OP_CPU_PIDE_CONTEXTO, // CPU -> Kernel Memory: pide el contexto de ejecución a Memory (Registros,PC)
-  OP_CPU_ACTUALIZA_CONTEXTO, // CPU -> Kernel memory: le devuelve a Memory el contexto de ejecución actualizado
-  /** Kernel Memory: copia bytes entre direcciones SI→DI (pid + tamaño en payload). */
-  OP_COPY_MEM,
+typedef enum{
+    OP_CPU,
+    OP_SCH,
+    OP_STICK,
+    OP_SWAP,
+    OP_PROCESO,
+    OP_INTERRUPT,
+    OP_PROCESO_INTERRUPTED,
+    OP_PROCESO_EXIT,
+    OP_MUTEX_CREATE,
+    OP_MUTEX_LOCK,
+    OP_MUTEX_UNLOCK,
+    OP_SLEEP,
+    OP_STDOUT,
+    OP_STDIN,  
+    OP_MEM_ALLOC,
+    OP_MEM_FREE,
+    OP_IO,
+    OP_FIN,
+    OP_FIN_CON_DATOS,
+    OP_FINALIZACION_PROCESO,
+    /** Kernel Scheduler → Kernel Memory: crear contexto de ejecución (PID + ruta relativa al base). */
+    OP_CREAR_CONTEXTO_PROCESO,
+    /** Kernel Memory → Kernel Scheduler: variación de memoria por memory stick (`int32_t` en wire). */
+    OP_NOTIF_MEMORIA,
+    // Kernel Memory -> Kernel Scheduler: si hay corrupcion de memoria
+    OP_NOTIF_BSOD,
+    //CPU -> Kernel_Scheduler: creacion de nuevo proceso
+    OP_INIT_PROC,
+    /** Kernel Memory → Kernel Scheduler: contexto de ejecución listo (`uint32_t` pid en payload). */
+    OP_NOTIF_CONTEXTO_CREADO,
+    //kernel memory -> kernel scheduler: le envia los datos leidos en la direccion solicitada
+    OP_RESPUESTA_LECTURA, 
+    //kernel scheduler -> kernel memory: le envia los datos para escribir en memoria
+    OP_ESCRIBIR_MEMORIA,
+    //kernel memory -> kernel scheduler: le envia que pudo escribir los datos correctamente
+    OP_OK_ESCRITURA,
+    // Kernel scheduler -> kernel memory: operacion para leer y mandar bytes para mostrarlo por IO
+    OP_LEER_MEMORIA,
+    OP_FETCH_INSTRUCCION, // CPU -> Kernel Memory: hacer el fetch
+    OP_MS_LEER,           // CPU -> Memory Stick: {dir_fisica uint32, tam uint32} -> responde bytes
+    OP_MS_ESCRIBIR,       // CPU -> Memory Stick: {dir_fisica uint32, tam uint32, datos} -> responde OP_MS_OK_ESCRITURA
+    OP_MS_OK_ESCRITURA,   // Memory Stick -> CPU: confirmacion de escritura exitosa
+    OP_OK,                // confirmacion generica de conexion aceptada
+    OP_CPU_PIDE_CONTEXTO, // CPU -> Kernel Memory: pide el contexto de ejecución a Memory (Registros,PC)
+    OP_CPU_ACTUALIZA_CONTEXTO, // CPU -> Kernel memory: le devuelve a Memory el contexto de ejecución actualizado
+    /** Kernel Memory: copia bytes entre direcciones SI→DI (pid + tamaño en payload). */
+    OP_COPY_MEM,
+    // CPU -> KM: pide traducir dir lógica a ip:port:offset del MS
+    // Envía: [uint32 pid][uint32 dir_logica][uint32 tam]
+    // Recibe: [int32 resultado (0=ok, -1=segfault)][char ip[16]][char port[8]][uint32 offset]
+    OP_TRADUCIR_DIRECCION,
+    OP_PROCESO_SEG_FAULT
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */

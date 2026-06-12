@@ -27,6 +27,7 @@ pthread_mutex_t mutex_EXEC;
 
 uint32_t pid_global = 1;
 char* algoritmo_global;
+char* desalojo_habilitado;
 
 bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc){
 
@@ -66,6 +67,7 @@ void iniciar_estructuras(t_config* config_sc){
     if(strcmp(algoritmo_global, "CMN") == 0){
         lista_colas_multinivel = list_create();
         char** algoritmos_por_cola = config_get_array_value(config_sc, "QUEUES_ALGORITHMS");
+        desalojo_habilitado = config_get_string_value(config_sc, "QUEUE_PREEMPTION");
         int i = 0;
 
         while(algoritmos_por_cola[i] != NULL){
@@ -248,10 +250,10 @@ void* hilo_corto_plazo(void* args){
 
         pcb_a_ejecutar->estado = EXEC;
 
-        log_info(temp_args->log_sc, "## (%d) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
-        
         t_cpu* cpu_libre = obtener_cpu_libre();
         registrar_ejecucion(cpu_libre, pcb_a_ejecutar);
+        log_info(temp_args->log_sc, "## (%d) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
+        
         
         t_buffer* buffer = buffer_create(sizeof(uint32_t));
         buffer_add_uint32(buffer, pcb_a_ejecutar->pid);
@@ -344,7 +346,6 @@ void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_lo
     args->pid_a_monitorear = pcb->pid;
     args->valor_quantum = valor_quantum;
     args->log_sc = log_sc;
-    printf("La nueva CPU ES %d\n", args->fd_cpu);
 
     pthread_create(&thread_quantum, NULL, hilo_timer_quantum, args);
     pthread_detach(thread_quantum);
@@ -719,6 +720,45 @@ void meter_en_ready(t_pcb* pcb, t_log* logger){
         
     }
     sem_post(&sem_procesos_ready);
+
+    if(strcmp(algoritmo_global, "CMN") == 0 && strcmp(desalojo_habilitado, "TRUE") == 0){
+        
+        pthread_mutex_lock(&mutex_lista_cpus);
+        int total_cpus = list_size(lista_cpus);
+        pthread_mutex_unlock(&mutex_lista_cpus);
+
+        pthread_mutex_lock(&mutex_ejecuciones);
+        int cpus_ocupadas = list_size(lista_ejecuciones);
+        pthread_mutex_unlock(&mutex_ejecuciones);
+
+        if(cpus_ocupadas >= total_cpus){
+            int socket_elegido_para_desalojar = -1;
+            t_pcb* pcb_peor_prioridad = NULL;
+
+            pthread_mutex_lock(&mutex_ejecuciones);
+
+            for(int i = 0; i < cpus_ocupadas; i++){
+                t_ejecucion* exec_actual = list_get(lista_ejecuciones, i);
+                t_pcb* pcb_en_exec = exec_actual->pcb;
+
+                if(pcb_en_exec != NULL){
+                    if(pcb->prioridad_actual < pcb_en_exec->prioridad_actual){
+                        if(pcb_peor_prioridad == NULL || pcb_en_exec->prioridad_actual > pcb_peor_prioridad->prioridad_actual){
+                            pcb_peor_prioridad = pcb_en_exec;
+                            socket_elegido_para_desalojar = exec_actual->socket_cpu;
+                        }
+                    }
+                }
+            }
+            pthread_mutex_unlock(&mutex_ejecuciones);
+
+            if(pcb_peor_prioridad != NULL && socket_elegido_para_desalojar != -1){
+                log_info(logger, "## (%d) Prioridad: %d - Desalojado por cola más prioritaria por el proceso %d con prioridad %d", pcb_peor_prioridad->pid, pcb_peor_prioridad->prioridad_actual, pcb->pid, pcb->prioridad_actual);
+                op_code interrupcion = OP_INTERRUPT;
+                send(socket_elegido_para_desalojar, &interrupcion, sizeof(op_code), 0);
+            }
+        }
+    }
     
     return;
 }

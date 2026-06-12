@@ -12,16 +12,30 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+/*
+ * Representa un Memory Stick registrado en el sistema.
+ * Cada vez que un MS se conecta a KM, se crea una entrada con estos datos.
+ *
+ * El espacio de memoria total es la concatenación de todos los sticks en orden
+ * de llegada. Por eso guardamos 'base': es la dirección física donde empieza
+ * este stick dentro del espacio global.
+ *
+ *  Espacio global:
+ *  [  stick 0  ][  stick 1  ][  stick 2  ] ...
+ *   base=0       base=4096    base=8192
+ */
 typedef struct {
-    uint32_t base;
-    uint32_t size;
-    char     ip[INET_ADDRSTRLEN];
-    char     port[8];
+    uint32_t base;              // dirección física de inicio en el espacio global
+    uint32_t size;              // cuántos bytes aporta este stick
+    char     ip[INET_ADDRSTRLEN]; // IP donde escucha el stick
+    char     port[8];           // puerto donde escucha el stick
 } t_stick_entry;
 
+/* Lista de todos los sticks actualmente conectados, ordenada por base. */
 static t_list          *g_sticks = NULL;
 static pthread_mutex_t  g_mtx    = PTHREAD_MUTEX_INITIALIZER;
 
+/* Inicializa la lista si todavía no existe. Llamado de forma lazy. */
 void km_sticks_init(void) {
     pthread_mutex_lock(&g_mtx);
     if (g_sticks == NULL) {
@@ -30,6 +44,14 @@ void km_sticks_init(void) {
     pthread_mutex_unlock(&g_mtx);
 }
 
+/*
+ * Registra un nuevo Memory Stick.
+ *
+ * Calcula la base asignando la dirección siguiente al último stick existente,
+ * lo agrega a la lista y devuelve la base asignada.
+ *
+ * Ejemplo: si ya hay un stick de 4096 bytes en base=0, el próximo queda en base=4096.
+ */
 uint32_t km_sticks_registrar(uint32_t mem_bytes, uint32_t listen_port,
                               const char *peer_ip, t_log *logger) {
     km_sticks_init();
@@ -43,6 +65,8 @@ uint32_t km_sticks_registrar(uint32_t mem_bytes, uint32_t listen_port,
     entry->size = mem_bytes;
 
     pthread_mutex_lock(&g_mtx);
+
+    /* La base del nuevo stick es base+size del último stick registrado. */
     uint32_t base = 0;
     for (int i = 0; i < list_size(g_sticks); i++) {
         t_stick_entry *s = list_get(g_sticks, i);
@@ -50,6 +74,7 @@ uint32_t km_sticks_registrar(uint32_t mem_bytes, uint32_t listen_port,
     }
     entry->base = base;
     list_add(g_sticks, entry);
+
     pthread_mutex_unlock(&g_mtx);
 
     log_info(logger, "## Memory Stick registrado: %s:%u base=%u size=%u",
@@ -57,8 +82,13 @@ uint32_t km_sticks_registrar(uint32_t mem_bytes, uint32_t listen_port,
     return base;
 }
 
+/*
+ * Desregistra un Memory Stick por su base.
+ * Se llama cuando el MS se desconecta.
+ */
 void km_sticks_desregistrar(uint32_t base, t_log *logger) {
     km_sticks_init();
+
     pthread_mutex_lock(&g_mtx);
     bool _es_este(void *e) { return ((t_stick_entry *)e)->base == base; }
     t_stick_entry *e = list_remove_by_condition(g_sticks, _es_este);
@@ -70,8 +100,10 @@ void km_sticks_desregistrar(uint32_t base, t_log *logger) {
     }
 }
 
+/* Devuelve la suma de bytes de todos los sticks conectados. */
 uint32_t km_sticks_total_bytes(void) {
     km_sticks_init();
+
     pthread_mutex_lock(&g_mtx);
     uint32_t total = 0;
     for (int i = 0; i < list_size(g_sticks); i++) {
@@ -79,15 +111,19 @@ uint32_t km_sticks_total_bytes(void) {
         total += s->size;
     }
     pthread_mutex_unlock(&g_mtx);
+
     return total;
 }
 
 /*
- * Conecta a un Memory Stick como si fuéramos una CPU.
- * Protocolo de handshake del stick:
- *   <- recibe OP_CPU
- *   -> envía OP_OK
- *   <- recibe [uint32 payload_size][uint32 km_id]
+ * Abre una conexión TCP al Memory Stick en ip:port y completa el handshake
+ * como si fuéramos una CPU (el MS solo acepta conexiones de CPUs).
+ *
+ * Protocolo de handshake:
+ *   → OP_CPU
+ *   ← OP_OK
+ *   → [uint32 payload_size][uint32 km_id]
+ *
  * Devuelve el fd listo para enviar OP_MS_LEER / OP_MS_ESCRIBIR, o -1 en error.
  */
 static int stick_conectar(const char *ip, const char *port) {
@@ -100,15 +136,22 @@ static int stick_conectar(const char *ip, const char *port) {
     op_code resp;
     if (recv(fd, &resp, sizeof(op_code), MSG_WAITALL) <= 0) { close(fd); return -1; }
 
+    /* El MS espera un payload con el ID del cliente (usamos 0 porque somos KM). */
     uint32_t km_id   = 0;
     uint32_t id_size = sizeof(uint32_t);
     if (send(fd, &id_size, sizeof(uint32_t), 0) <= 0 ||
         send(fd, &km_id,   sizeof(uint32_t), 0) <= 0) {
         close(fd); return -1;
     }
+
     return fd;
 }
 
+/*
+ * Busca cuál stick cubre el rango [dir_fisica, dir_fisica+tam).
+ * Devuelve el entry o NULL si ningún stick lo cubre.
+ * Debe llamarse con g_mtx tomado.
+ */
 static t_stick_entry *buscar_stick_para(uint32_t dir_fisica, uint32_t tam) {
     for (int i = 0; i < list_size(g_sticks); i++) {
         t_stick_entry *s = list_get(g_sticks, i);
@@ -119,23 +162,52 @@ static t_stick_entry *buscar_stick_para(uint32_t dir_fisica, uint32_t tam) {
     return NULL;
 }
 
-int km_sticks_leer(uint32_t dir_fisica, uint32_t tam, void *out, t_log *logger) {
+/*
+ * Dado una dirección física y un tamaño, devuelve la información de conexión
+ * al Memory Stick que cubre ese rango: ip, port y el offset dentro del stick.
+ *
+ * Uso: permite a la CPU conectarse directamente al MS correcto sin saber
+ * internamente cómo están distribuidos los sticks.
+ *
+ * Devuelve 0 si encontró el stick, -1 si la dirección no cae en ninguno.
+ */
+int km_sticks_resolver_direccion(uint32_t dir_fisica, uint32_t tam,
+                                  char *out_ip, char *out_port,
+                                  uint32_t *out_offset, t_log *logger) {
     km_sticks_init();
 
     pthread_mutex_lock(&g_mtx);
     t_stick_entry *stick = buscar_stick_para(dir_fisica, tam);
+    if (stick == NULL) {
+        pthread_mutex_unlock(&g_mtx);
+        log_error(logger, "RESOLVER: dir=%u tam=%u no cae en ningún stick", dir_fisica, tam);
+        return -1;
+    }
+
+    strncpy(out_ip,   stick->ip,   INET_ADDRSTRLEN - 1);
+    strncpy(out_port, stick->port, 7);
+    *out_offset = dir_fisica - stick->base;
+
+    pthread_mutex_unlock(&g_mtx);
+    return 0;
+}
+
+/*
+ * Lee 'tam' bytes desde la dirección física 'dir_fisica' del Memory Stick
+ * correspondiente y los escribe en 'out'.
+ *
+ * KM actúa aquí como proxy: conecta al MS, pide los datos y los devuelve.
+ * Esto es usado para operaciones de lectura pedidas por el Kernel Scheduler.
+ */
+int km_sticks_leer(uint32_t dir_fisica, uint32_t tam, void *out, t_log *logger) {
+    km_sticks_init();
+
+    /* Resolver qué stick cubre esta dirección y calcular el offset interno. */
     char     ip[INET_ADDRSTRLEN] = "";
     char     port[8]             = "";
     uint32_t offset              = 0;
-    if (stick != NULL) {
-        strncpy(ip,   stick->ip,   sizeof(ip)   - 1);
-        strncpy(port, stick->port, sizeof(port) - 1);
-        offset = dir_fisica - stick->base;
-    }
-    pthread_mutex_unlock(&g_mtx);
 
-    if (ip[0] == '\0') {
-        log_error(logger, "MS_LEER: dir=%u tam=%u no cae en ningún stick", dir_fisica, tam);
+    if (km_sticks_resolver_direccion(dir_fisica, tam, ip, port, &offset, logger) != 0) {
         return -1;
     }
 
@@ -145,14 +217,14 @@ int km_sticks_leer(uint32_t dir_fisica, uint32_t tam, void *out, t_log *logger) 
         return -1;
     }
 
-    /* Enviar OP_MS_LEER: [op_code][uint32 size][uint32 offset][uint32 tam] */
+    /* Enviar pedido de lectura: [op_code][uint32 size][uint32 offset][uint32 tam] */
     t_buffer *req = buffer_create(sizeof(uint32_t) * 2);
     buffer_add_uint32(req, offset);
     buffer_add_uint32(req, tam);
     enviar_paquete(fd, OP_MS_LEER, req);
     buffer_destroy(req);
 
-    /* Recibir respuesta: [op_code][uint32 payload_size][tam bytes] */
+    /* Recibir respuesta: [op_code][uint32 payload_size][tam bytes de datos] */
     op_code op;
     if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) { close(fd); return -1; }
     uint32_t resp_size;
@@ -171,23 +243,21 @@ int km_sticks_leer(uint32_t dir_fisica, uint32_t tam, void *out, t_log *logger) 
     return 0;
 }
 
+/*
+ * Escribe 'tam' bytes de 'data' en la dirección física 'dir_fisica' del
+ * Memory Stick correspondiente.
+ *
+ * KM actúa aquí como proxy: conecta al MS y envía los datos.
+ * Esto es usado para operaciones de escritura pedidas por el Kernel Scheduler.
+ */
 int km_sticks_escribir(uint32_t dir_fisica, uint32_t tam, const void *data, t_log *logger) {
     km_sticks_init();
 
-    pthread_mutex_lock(&g_mtx);
-    t_stick_entry *stick = buscar_stick_para(dir_fisica, tam);
     char     ip[INET_ADDRSTRLEN] = "";
     char     port[8]             = "";
     uint32_t offset              = 0;
-    if (stick != NULL) {
-        strncpy(ip,   stick->ip,   sizeof(ip)   - 1);
-        strncpy(port, stick->port, sizeof(port) - 1);
-        offset = dir_fisica - stick->base;
-    }
-    pthread_mutex_unlock(&g_mtx);
 
-    if (ip[0] == '\0') {
-        log_error(logger, "MS_ESCRIBIR: dir=%u tam=%u no cae en ningún stick", dir_fisica, tam);
+    if (km_sticks_resolver_direccion(dir_fisica, tam, ip, port, &offset, logger) != 0) {
         return -1;
     }
 
@@ -197,7 +267,7 @@ int km_sticks_escribir(uint32_t dir_fisica, uint32_t tam, const void *data, t_lo
         return -1;
     }
 
-    /* Enviar OP_MS_ESCRIBIR: [op_code][uint32 size][uint32 offset][uint32 tam][data] */
+    /* Enviar pedido de escritura: [op_code][uint32 size][uint32 offset][uint32 tam][datos] */
     t_buffer *req = buffer_create(sizeof(uint32_t) * 2 + tam);
     buffer_add_uint32(req, offset);
     buffer_add_uint32(req, tam);

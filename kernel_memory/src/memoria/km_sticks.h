@@ -33,4 +33,21 @@ int km_sticks_escribir(uint32_t dir_fisica, uint32_t tam, const void *data, t_lo
 /** Total de bytes físicos disponibles en todos los sticks registrados. */
 uint32_t km_sticks_total_bytes(void);
 
+/**
+ * Dado una dirección física y un tamaño, resuelve qué Memory Stick la cubre
+ * y devuelve los datos de conexión directa.
+ *
+ * out_ip     → IP del stick (buffer de al menos INET_ADDRSTRLEN bytes)
+ * out_port   → puerto del stick (buffer de al menos 8 bytes)
+ * out_offset → offset dentro del stick (dir_fisica - base del stick)
+ *
+ * Uso principal: permite que la CPU sepa a qué stick conectarse para hacer
+ * OP_MS_LEER / OP_MS_ESCRIBIR directamente, sin pasar por KM como proxy.
+ *
+ * Retorna 0 en éxito, -1 si la dirección no cae en ningún stick registrado.
+ */
+int km_sticks_resolver_direccion(uint32_t dir_fisica, uint32_t tam,
+                                  char *out_ip, char *out_port,
+                                  uint32_t *out_offset, t_log *logger);
+
 #endif

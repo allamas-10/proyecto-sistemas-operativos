@@ -129,7 +129,7 @@ static int32_t negativo_mem_stick(uint32_t mem_bytes, t_log *logger) {
   return -(int32_t)mem_bytes;
 }
 
-static void atender_cpu(int fd, t_log *logger) {
+static void atender_cpu(int fd, t_log *logger, configKernelMemory *cfg) {
   while (1) {
     op_code cod_op = 0;
     if (recv(fd, &cod_op, sizeof(op_code), MSG_WAITALL) <= 0) {
@@ -223,6 +223,49 @@ static void atender_cpu(int fd, t_log *logger) {
       continue;
     }
 
+    if (cod_op == OP_TRADUCIR_DIRECCION) {
+      uint32_t pid = 0, dir_logica = 0, tam = 0;
+      if (recibir_uint32(fd, &pid)       != 0 ||
+          recibir_uint32(fd, &dir_logica) != 0 ||
+          recibir_uint32(fd, &tam)        != 0) {
+        log_error(logger, "TRADUCIR_DIRECCION: error al recibir parámetros");
+        break;
+      }
+
+      /* Traducir dirección lógica → física usando la tabla de segmentos del proceso. */
+      uint32_t dir_fisica = 0;
+      int ok = km_segmentos_traducir(pid, dir_logica, tam,
+                                     cfg->segmentMaxSize, &dir_fisica, logger);
+      if (ok != 0) {
+        log_warning(logger, "TRADUCIR_DIRECCION: SEG_FAULT pid=%u dir=%u", pid, dir_logica);
+        int32_t error = -1;
+        send(fd, &error, sizeof(int32_t), 0);
+        continue;
+      }
+
+      /* Resolver qué Memory Stick cubre esa dirección física. */
+      char     ip[INET_ADDRSTRLEN] = "";
+      char     port[8]             = "";
+      uint32_t offset              = 0;
+      if (km_sticks_resolver_direccion(dir_fisica, tam, ip, port, &offset, logger) != 0) {
+        log_error(logger, "TRADUCIR_DIRECCION: sin stick para dir_fisica=%u", dir_fisica);
+        int32_t error = -1;
+        send(fd, &error, sizeof(int32_t), 0);
+        continue;
+      }
+
+      /* Responder: resultado=0 + ip + port + offset */
+      int32_t resultado = 0;
+      send(fd, &resultado, sizeof(int32_t), 0);
+      send(fd, ip,   INET_ADDRSTRLEN, 0);
+      send(fd, port, 8, 0);
+      enviar_uint32(fd, offset);
+
+      log_info(logger, "## TRADUCIR: pid=%u dir_logica=%u → %s:%s offset=%u",
+               pid, dir_logica, ip, port, offset);
+      continue;
+    }
+
     log_warning(logger,
                 "Operaci?n desconocida desde CPU (cod=%d); cierro conexi?n",
                 (int)cod_op);
@@ -291,7 +334,7 @@ void km_procesar_conexion_cliente(int fd, t_log *logger,
   switch (op) {
   case OP_CPU:
     log_info(logger, "## CPU conectada (FD %d)", fd);
-    atender_cpu(fd, logger);
+    atender_cpu(fd, logger, cfg);
     break;
 
   case OP_SCH:

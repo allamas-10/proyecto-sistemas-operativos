@@ -63,6 +63,7 @@ void atender_cliente(void* args){
         t_cpu* nueva_cpu = malloc(sizeof(t_cpu));
         nueva_cpu->id = cpu_id;
         nueva_cpu->socket = socket_cliente;
+        log_info(logger, "## CPU %d Conectada", cpu_id);
 
         pthread_mutex_lock(&mutex_lista_cpus);
         list_add(lista_cpus, nueva_cpu);
@@ -87,7 +88,6 @@ void atender_cliente(void* args){
 }
 
 void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_config* config, op_code cod_op){
-    log_info(logger, "## CPU %d Conectada", cpu_id);
 
     while(1){
         
@@ -159,15 +159,14 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         }
         case OP_INIT_PROC:
         {
+            log_info(logger, "## (%d) Solicitó syscall: INIT_PROC", pcb_actual->pid);
             char* path = buffer_read_string(buffer);
             uint32_t prioridad_nueva = buffer_read_uint32(buffer);
-            printf("la prioridad es %d\n", prioridad_nueva);
 
             manejar_creacion_proceso_syscall(path, prioridad_nueva, socket_memory, logger);
             free(path);
             buffer_destroy(buffer);
 
-            log_info(logger, "## (%d) Solicitó syscall: INIT_PROC", pcb_actual->pid);
             meter_en_ready(pcb_actual, logger);
 
             break;
