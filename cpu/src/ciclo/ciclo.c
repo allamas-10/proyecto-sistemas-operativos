@@ -314,6 +314,13 @@ t_resultado_execute ejecutar_stdin       (t_instruccion inst, t_registros* regs)
 t_resultado_execute ejecutar_init_proc   (t_instruccion inst, t_registros* regs) { return SYSCALL; }
 t_resultado_execute ejecutar_exit        (t_instruccion inst, t_registros* regs) { return SYSCALL; }
  
+
+ static const char* nombres_instruccion[] = {
+    "NOOP", "SET", "SUM", "SUB", "JNZ", "COPY_MEM",
+    "MOV_IN", "MOV_OUT", "MUTEX_CREATE", "MUTEX_LOCK",
+    "MUTEX_UNLOCK", "MEM_ALLOC", "MEM_FREE", "SLEEP",
+    "STDOUT", "STDIN", "INIT_PROC", "EXIT"
+};
 // Tabla de punteros a funciones de execute
 t_resultado_execute (*tabla_execute[])(t_instruccion, t_registros*) = {
     ejecutar_noop,         // NOOP         = 0
@@ -351,6 +358,14 @@ int check_interrupt(int fd_scheduler)
  
 t_resultado_execute execute(t_instruccion inst, t_registros* regs)
 {
+    // Armar string de parámetros
+    char params[64] = "";
+    for (int i = 0; i < inst.num_params; i++) {
+        strcat(params, inst.params[i]);
+        if (i < inst.num_params - 1) strcat(params, " ");
+    }
+    log_info(logger, "## PID: %u - Ejecutando: %s - %s",
+             g_pid_actual, nombres_instruccion[inst.tipo], params);
     return tabla_execute[inst.tipo](inst, regs);
 }
  
