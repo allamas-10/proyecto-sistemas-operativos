@@ -42,9 +42,16 @@ t_instruccion decode(char* linea)
 {
     t_instruccion inst;
     inst.num_params = 0;
- 
+
     char* token = strtok(linea, " ");
- 
+
+    if (token == NULL) {
+        // PC fuera de rango: Kernel Memory respondió línea vacía. Finalizamos el proceso.
+        log_error(logger, "## DECODE: instrucción vacía (PC fuera de rango), se fuerza EXIT");
+        inst.tipo = EXIT;
+        return inst;
+    }
+
     if      (strcmp(token, "NOOP")         == 0) inst.tipo = NOOP;
     else if (strcmp(token, "SET")          == 0) inst.tipo = SET;
     else if (strcmp(token, "SUM")          == 0) inst.tipo = SUM;
@@ -53,6 +60,11 @@ t_instruccion decode(char* linea)
     else if (strcmp(token, "COPY_MEM")     == 0) inst.tipo = COPY_MEM;
     else if (strcmp(token, "MOV_IN")       == 0) inst.tipo = MOV_IN;
     else if (strcmp(token, "MOV_OUT")      == 0) inst.tipo = MOV_OUT;
+    // El script oficial MEMORIA_PRE_1.prc trae "MOT_OUT" (typo de la cátedra): lo tratamos como MOV_OUT
+    else if (strcmp(token, "MOT_OUT")      == 0) {
+        inst.tipo = MOV_OUT;
+        log_warning(logger, "## DECODE: «MOT_OUT» interpretado como MOV_OUT");
+    }
     else if (strcmp(token, "MUTEX_CREATE") == 0) inst.tipo = MUTEX_CREATE;
     else if (strcmp(token, "MUTEX_LOCK")   == 0) inst.tipo = MUTEX_LOCK;
     else if (strcmp(token, "MUTEX_UNLOCK") == 0) inst.tipo = MUTEX_UNLOCK;
@@ -63,15 +75,20 @@ t_instruccion decode(char* linea)
     else if (strcmp(token, "STDIN")        == 0) inst.tipo = STDIN;
     else if (strcmp(token, "INIT_PROC")    == 0) inst.tipo = INIT_PROC;
     else if (strcmp(token, "EXIT")         == 0) inst.tipo = EXIT;
- 
+    else {
+        // Sin esto, inst.tipo queda sin inicializar y tabla_execute[basura] es UB
+        log_warning(logger, "## DECODE: instrucción desconocida «%s», se ejecuta como NOOP", token);
+        inst.tipo = NOOP;
+    }
+
     // Avanzar al primer parámetro real (saltear el nombre de la instrucción)
     token = strtok(NULL, " ");
-    while (token != NULL) {
+    while (token != NULL && inst.num_params < 4) {
         inst.params[inst.num_params] = strdup(token); // copia propia, hay que liberar después (el strdop hace malloc y strcpy que copia el string todo en uno)
         inst.num_params++;
         token = strtok(NULL, " ");
     }
- 
+
     return inst;
 }
  
@@ -208,96 +225,86 @@ t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) {
     return CONTINUAR;
 }
 /*
- * MOV_IN reg_dato, reg_dir
+ * MOV_IN (Registro Datos)
  *
- * Lee sizeof(reg_dato) bytes desde la dirección lógica contenida en reg_dir
- * y los guarda en reg_dato. La CPU accede al Memory Stick directamente:
+ * Enunciado: lee el valor de memoria correspondiente a la Dirección Lógica
+ * que se encuentra en el registro SI y lo almacena en el Registro Datos.
  *
- *   1. Le pide a KM que traduzca la dirección lógica → ip:port:offset del MS.
- *      KM usa la tabla de segmentos del proceso para hacer la traducción.
- *
- *   2. Se conecta al MS indicado y envía OP_MS_LEER con el offset y tamaño.
- *
- *   3. Guarda los bytes recibidos en el registro destino.
- *
- * Ejemplo: MOV_IN EAX, EBX
- *   - EBX contiene la dirección lógica 0x100
- *   - KM traduce 0x100 → MS en 127.0.0.1:9000, offset 256
- *   - La CPU lee sizeof(EAX)=4 bytes del MS y los guarda en EAX
+ *   1. Le pide a KM que traduzca SI → tramos {ip, port, offset, tam} de los
+ *      Memory Sticks involucrados (puede abarcar más de uno).
+ *   2. Se conecta a cada MS y lee, consolidando en el registro destino.
  */
 t_resultado_execute ejecutar_mov_in(t_instruccion inst, t_registros* regs) {
-    // Obtener referencias a los registros destino (donde guardar) y fuente (dirección)
     t_registro_ref ref_dato = obtener_registro(regs, inst.params[0]);
-    t_registro_ref ref_dir  = obtener_registro(regs, inst.params[1]);
-    if (ref_dato.ptr == NULL || ref_dir.ptr == NULL) return ERROR;
+    if (ref_dato.ptr == NULL) return ERROR;
 
-    // Leer la dirección lógica desde el registro (puede ser uint8 o uint32 según el registro)
-    uint32_t dir_logica = 0;
-    memcpy(&dir_logica, ref_dir.ptr, ref_dir.tamanio);
+    uint32_t dir_logica = regs->SI;
 
-    // Paso 1: pedir a KM la traducción → ip, port y offset del MS
-    char     ip[INET_ADDRSTRLEN], port[8];
-    uint32_t offset = 0;
-    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_logica, ref_dato.tamanio,
-                         ip, port, &offset) != 0) {
-        log_error(logger, "## MOV_IN: SEG_FAULT pid=%u dir=%u", g_pid_actual, dir_logica);
+    uint32_t cant = 0;
+    t_tramo_ms* tramos = cpu_traducir_dir_multi(g_fd_km, g_pid_actual, dir_logica,
+                                                ref_dato.tamanio, &cant);
+    if (tramos == NULL) {
+        log_error(logger, "## MOV_IN: SEG_FAULT pid=%u dir=%u (SI)", g_pid_actual, dir_logica);
         return ERROR;
     }
 
-    // Paso 2: conectar al MS y leer directamente, guardando en el registro destino
-    if (cpu_ms_leer(ip, port, offset, ref_dato.tamanio, ref_dato.ptr, g_cpu_id) != 0) {
-        log_error(logger, "## MOV_IN: error de lectura en MS %s:%s offset=%u", ip, port, offset);
-        return ERROR;
+    uint32_t offset_dato = 0;
+    for (uint32_t i = 0; i < cant; i++) {
+        if (cpu_ms_leer(tramos[i].ip, tramos[i].port, tramos[i].offset, tramos[i].tam,
+                        (char*)ref_dato.ptr + offset_dato, g_cpu_id) != 0) {
+            log_error(logger, "## MOV_IN: error de lectura en MS %s:%s offset=%u",
+                      tramos[i].ip, tramos[i].port, tramos[i].offset);
+            free(tramos);
+            return ERROR;
+        }
+        offset_dato += tramos[i].tam;
     }
 
-    log_info(logger, "## MOV_IN: pid=%u dir_logica=%u → leído %u bytes desde %s:%s",
-             g_pid_actual, dir_logica, ref_dato.tamanio, ip, port);
+    uint32_t valor = 0;
+    memcpy(&valor, ref_dato.ptr, ref_dato.tamanio);
+    log_info(logger, "PID: %u - Acción: LEER - Dirección Lógica: %u - Valor: %u",
+             g_pid_actual, dir_logica, valor);
+    free(tramos);
     return CONTINUAR;
 }
 
 /*
- * MOV_OUT reg_dir, reg_dato
+ * MOV_OUT (Registro Datos)
  *
- * Escribe sizeof(reg_dato) bytes del valor de reg_dato en la dirección
- * lógica contenida en reg_dir. La CPU accede al Memory Stick directamente:
- *
- *   1. Le pide a KM que traduzca la dirección lógica → ip:port:offset del MS.
- *
- *   2. Se conecta al MS indicado y envía OP_MS_ESCRIBIR con offset, tamaño y datos.
- *
- * Ejemplo: MOV_OUT EBX, EAX
- *   - EBX contiene la dirección lógica 0x100
- *   - EAX contiene el valor a escribir
- *   - KM traduce 0x100 → MS en 127.0.0.1:9000, offset 256
- *   - La CPU escribe sizeof(EAX)=4 bytes en el MS
+ * Enunciado: lee el valor del Registro Datos y lo escribe en la dirección
+ * física obtenida a partir de la Dirección Lógica almacenada en el registro DI.
  */
 t_resultado_execute ejecutar_mov_out(t_instruccion inst, t_registros* regs) {
-    // Obtener referencias: reg_dir contiene la dirección, reg_dato el valor a escribir
-    t_registro_ref ref_dir  = obtener_registro(regs, inst.params[0]);
-    t_registro_ref ref_dato = obtener_registro(regs, inst.params[1]);
-    if (ref_dir.ptr == NULL || ref_dato.ptr == NULL) return ERROR;
+    t_registro_ref ref_dato = obtener_registro(regs, inst.params[0]);
+    if (ref_dato.ptr == NULL) return ERROR;
 
-    // Leer la dirección lógica desde el registro
-    uint32_t dir_logica = 0;
-    memcpy(&dir_logica, ref_dir.ptr, ref_dir.tamanio);
+    uint32_t dir_logica = regs->DI;
 
-    // Paso 1: pedir a KM la traducción → ip, port y offset del MS
-    char     ip[INET_ADDRSTRLEN], port[8];
-    uint32_t offset = 0;
-    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_logica, ref_dato.tamanio,
-                         ip, port, &offset) != 0) {
-        log_error(logger, "## MOV_OUT: SEG_FAULT pid=%u dir=%u", g_pid_actual, dir_logica);
+    uint32_t cant = 0;
+    t_tramo_ms* tramos = cpu_traducir_dir_multi(g_fd_km, g_pid_actual, dir_logica,
+                                                ref_dato.tamanio, &cant);
+    if (tramos == NULL) {
+        log_error(logger, "## MOV_OUT: SEG_FAULT pid=%u dir=%u (DI)", g_pid_actual, dir_logica);
         return ERROR;
     }
 
-    // Paso 2: conectar al MS y escribir directamente desde el registro fuente
-    if (cpu_ms_escribir(ip, port, offset, ref_dato.tamanio, ref_dato.ptr, g_cpu_id) != 0) {
-        log_error(logger, "## MOV_OUT: error de escritura en MS %s:%s offset=%u", ip, port, offset);
-        return ERROR;
+    uint32_t offset_dato = 0;
+    for (uint32_t i = 0; i < cant; i++) {
+        if (cpu_ms_escribir(tramos[i].ip, tramos[i].port, tramos[i].offset, tramos[i].tam,
+                            (char*)ref_dato.ptr + offset_dato, g_cpu_id) != 0) {
+            log_error(logger, "## MOV_OUT: error de escritura en MS %s:%s offset=%u",
+                      tramos[i].ip, tramos[i].port, tramos[i].offset);
+            free(tramos);
+            return ERROR;
+        }
+        offset_dato += tramos[i].tam;
     }
 
-    log_info(logger, "## MOV_OUT: pid=%u dir_logica=%u → escrito %u bytes en %s:%s",
-             g_pid_actual, dir_logica, ref_dato.tamanio, ip, port);
+    uint32_t valor = 0;
+    memcpy(&valor, ref_dato.ptr, ref_dato.tamanio);
+    log_info(logger, "PID: %u - Acción: ESCRIBIR - Dirección Lógica: %u - Valor: %u",
+             g_pid_actual, dir_logica, valor);
+    free(tramos);
     return CONTINUAR;
 }
  
@@ -342,14 +349,22 @@ int check_interrupt(int fd_scheduler)
     fd_set set;
     FD_ZERO(&set);
     FD_SET(fd_scheduler, &set);
- 
+
     struct timeval tv = {0, 0}; // no bloqueante
     int retorno = select(fd_scheduler + 1, &set, NULL, NULL, &tv);
     if (retorno > 0) {
         op_code cod_op;
         recv(fd_scheduler, &cod_op, sizeof(op_code), MSG_WAITALL);
         if (cod_op == OP_INTERRUPT) {
-            return 1;
+            // El scheduler manda el PID objetivo: solo desalojamos si coincide
+            // con el proceso en ejecución (interrupciones viejas se descartan).
+            uint32_t pid_interrumpido = 0;
+            recv(fd_scheduler, &pid_interrumpido, sizeof(uint32_t), MSG_WAITALL);
+            if (pid_interrumpido == g_pid_actual) {
+                return 1;
+            }
+            log_warning(logger, "## Interrupción descartada: era para PID %u y ejecuta PID %u",
+                        pid_interrumpido, g_pid_actual);
         }
     }
     return 0;

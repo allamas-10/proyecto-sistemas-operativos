@@ -88,8 +88,11 @@ void buffer_add_string(t_buffer* buffer, uint32_t lenght, char* string){
 char* buffer_read_string(t_buffer* buffer){
 
   uint32_t lenght = buffer_read_uint32(buffer);
-  char* string = malloc(lenght);
+  /* +1 y '\0' final: el emisor puede mandar el largo sin incluir el NUL
+   * (ej: CPU manda strlen sin +1) y el receptor usa strlen/strcmp. */
+  char* string = malloc(lenght + 1);
   buffer_read(buffer, string, lenght);
+  string[lenght] = '\0';
 
   return string;
 }

@@ -72,6 +72,15 @@ int main(int argc, char *argv[]) {
             break;
         }
 
+        if (cod_op == OP_INTERRUPT) {
+            // Interrupción que llegó tarde (el proceso ya había salido de EXEC):
+            // consumimos su payload (pid) para no desincronizar el stream.
+            uint32_t pid_viejo = 0;
+            recv(fd_scheduler, &pid_viejo, sizeof(uint32_t), MSG_WAITALL);
+            log_warning(logger, "Interrupción tardía descartada (pid=%u)", pid_viejo);
+            continue;
+        }
+
         if (cod_op != OP_PROCESO) {
             log_warning(logger, "Op code inesperado: %d", cod_op);
             continue;

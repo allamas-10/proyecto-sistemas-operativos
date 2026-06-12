@@ -118,6 +118,7 @@ void* hilo_corto_plazo(void* args);
 void* hilo_finalizador(void* args);
 
 t_pcb* planificar_segun_algoritmo(char* algoritmo);
+void enviar_interrupcion(int socket_cpu, uint32_t pid);
 t_cpu* obtener_cpu_libre();
 void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc);
 void registrar_ejecucion(t_cpu* cpu, t_pcb* pcb);

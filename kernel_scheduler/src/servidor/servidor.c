@@ -176,8 +176,15 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         {
             reenviar_paquete_a_memoria(socket_memory, cod_op, buffer);
             buffer_destroy(buffer);
-            log_info(logger, "## (%d) Solicitó syscall de memoria (op=%d)", pcb_actual->pid, (int)cod_op);
+            log_info(logger, "## (%d) - Solicitó syscall: %s", pcb_actual->pid,
+                     cod_op == OP_MEM_ALLOC ? "MEM_ALLOC" : "MEM_FREE");
             meter_en_ready(pcb_actual, logger);
+            break;
+        }
+        case OP_PROCESO_SEG_FAULT:
+        {
+            buffer_destroy(buffer);
+            finalizar_proceso(pcb_actual, "SEG_FAULT", logger);
             break;
         }
         default:
@@ -234,7 +241,8 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
 
         if(cod_op == OP_FIN){
             pthread_mutex_lock(&interfaz->mutex_cola);
-            t_peticion_io* peticion_terminada = list_remove(interfaz->procesos_bloqueados, 0);
+            t_peticion_io* peticion_terminada = list_is_empty(interfaz->procesos_bloqueados)
+                ? NULL : list_remove(interfaz->procesos_bloqueados, 0);
             pthread_mutex_unlock(&interfaz->mutex_cola);
 
             if(peticion_terminada != NULL){
@@ -253,12 +261,19 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
             t_peticion_io* peticion_terminada = list_remove(interfaz->procesos_bloqueados, 0);
             pthread_mutex_unlock(&interfaz->mutex_cola);
 
-            char* texto_ingresado = malloc(peticion_terminada->tam);
+            // Consumir el payload siempre, aunque no haya petición pendiente (mantiene el stream alineado)
             uint32_t size;
             recv(socket, &size, sizeof(uint32_t), MSG_WAITALL);
             t_buffer* buffer = buffer_create(size);
             recv(socket, buffer->stream, size, MSG_WAITALL);
 
+            if(peticion_terminada == NULL){
+                log_error(logger, "OP_FIN_CON_DATOS sin petición pendiente en la interfaz (socket %d)", socket);
+                buffer_destroy(buffer);
+                continue;
+            }
+
+            char* texto_ingresado = malloc(peticion_terminada->tam);
             buffer_read(buffer, texto_ingresado, peticion_terminada->tam);
 
             solicitar_escritura_a_memoria(socket_memory, peticion_terminada->pcb->pid, peticion_terminada->dir, peticion_terminada->tam, texto_ingresado);

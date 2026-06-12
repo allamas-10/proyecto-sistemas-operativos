@@ -32,30 +32,41 @@ void ejecutar_stdin(int socket_ks, t_log* logger){
     uint32_t tam = buffer_read_uint32(buf);
     buffer_destroy(buf);
 
-     log_info(logger, "## PID: %d - Inicio de IO",pid);
-   
+    log_info(logger, "## PID: %d - Inicio de IO",pid);
+
     log_info(logger, "## PID: %d - Ingrese %d caracteres:", pid, tam);
+    printf("## PID: %d - Ingrese %d caracteres:\n", pid, tam);
+    fflush(stdout);
 
-    char* buffer = malloc((size_t)tam);   //creo buffer donde se guardo lo que tipea por teclado
-    fgets(buffer,tam,stdin);   // leo linea que tipeo
-    int lenght = strlen(buffer);    // chequeo si la longitud es mas chica del size -> lleno con \0 
-       
-        if(lenght < tam){
-            memset(buffer + lenght, '\0',tam - lenght);
-        }
+    // Leemos la línea completa del teclado (hasta Enter), sin importar su largo
+    char* linea = NULL;
+    size_t cap = 0;
+    ssize_t leidos = getline(&linea, &cap, stdin);
+    if (leidos < 0) {
+        leidos = 0; // EOF: se envía todo en '\0'
+    }
+    // Recortar el '\n' final
+    if (leidos > 0 && linea[leidos - 1] == '\n') {
+        linea[--leidos] = '\0';
+    }
 
+    // Enunciado: si la cadena es mayor al tamaño se corta; si es menor se
+    // completa con '\0' hasta alcanzar el límite.
+    char* buffer = malloc((size_t)tam);
+    memset(buffer, '\0', tam);
+    size_t copiar = (size_t)leidos < tam ? (size_t)leidos : tam;
+    if (linea != NULL && copiar > 0) {
+        memcpy(buffer, linea, copiar);
+    }
+    free(linea);
 
-     t_buffer* paquete = buffer_create(tam);  // creo paquete 
-           // agrego direccion y input
+    // El scheduler espera: [OP_FIN_CON_DATOS][uint32 size][datos]
+    t_buffer* paquete = buffer_create(tam);
     buffer_add(paquete, buffer, tam);
-    send(socket_ks,paquete->stream,paquete->size,0);
+    enviar_paquete(socket_ks, OP_FIN_CON_DATOS, paquete);
     buffer_destroy(paquete);
     free(buffer);
-    op_code fin = OP_FIN;  // lE aviso que termino
-    send(socket_ks, &fin, sizeof(op_code), 0);
     log_info(logger,"## PID: %d - Fin de IO",pid);
-    
-
 }
 
 void ejecutar_stdout(int socket_ks, t_log* logger){

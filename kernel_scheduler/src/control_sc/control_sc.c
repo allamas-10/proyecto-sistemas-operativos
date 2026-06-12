@@ -309,6 +309,16 @@ t_pcb* planificar_segun_algoritmo(char* algoritmo){
 
 }
 
+/* Envía OP_INTERRUPT + PID objetivo en un solo send para que ambos campos
+ * lleguen juntos (la CPU descarta interrupciones de un PID que ya no ejecuta). */
+void enviar_interrupcion(int socket_cpu, uint32_t pid){
+    unsigned char mensaje[sizeof(op_code) + sizeof(uint32_t)];
+    op_code interrupcion = OP_INTERRUPT;
+    memcpy(mensaje, &interrupcion, sizeof(op_code));
+    memcpy(mensaje + sizeof(op_code), &pid, sizeof(uint32_t));
+    send(socket_cpu, mensaje, sizeof(mensaje), 0);
+}
+
 void* hilo_timer_quantum(void* args){
 
     t_args_quantum* temp_args = (t_args_quantum*) args;
@@ -320,9 +330,8 @@ void* hilo_timer_quantum(void* args){
 
     if(existe_en_lista(socket_cpu, pid_objetivo)){
 
-        log_info((t_log*)temp_args->log_sc, "## (%d) Desalojado por fin de quantum", pid_objetivo);
-        op_code interrupcion = OP_INTERRUPT;
-        send(socket_cpu, &interrupcion, sizeof(op_code), 0);
+        log_info((t_log*)temp_args->log_sc, "## (%d) - Desalojado por fin de quantum", pid_objetivo);
+        enviar_interrupcion(socket_cpu, pid_objetivo);
     }
 
     free(temp_args);
@@ -447,8 +456,9 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         }
         else if(motivo == OP_STDIN){
             log_info(logger, "## (%d) - Solicitó syscall: STDIN", pcb->pid);
-            uint32_t tam = buffer_read_uint32(buffer);
+            // La CPU envía [pid][direccion][tamanio]: respetar ese orden
             uint32_t dir = buffer_read_uint32(buffer);
+            uint32_t tam = buffer_read_uint32(buffer);
             bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDIN, logger, socket_memory);
         }
         else{
@@ -701,6 +711,16 @@ char* estado_a_string(t_estado estado) {
 void meter_en_ready(t_pcb* pcb, t_log* logger){
 
     char* estado_anterior = estado_a_string(pcb->estado);
+
+    // Enunciado: no se planifican Procesos con prioridad fuera del rango de colas definidas
+    if(strcmp(algoritmo_global, "CMN") == 0 &&
+       pcb->prioridad_actual >= (uint32_t)list_size(lista_colas_multinivel)){
+        log_error(logger, "## (%d) Prioridad %d fuera de rango (colas definidas: %d). Se finaliza el proceso",
+                  pcb->pid, pcb->prioridad_actual, list_size(lista_colas_multinivel));
+        finalizar_proceso(pcb, "INVALID_PRIORITY", logger);
+        return;
+    }
+
     pcb->estado = READY;
     log_info(logger, "## (%d) Pasa del estado %s al estado READY", pcb->pid, estado_anterior);
 
@@ -754,8 +774,7 @@ void meter_en_ready(t_pcb* pcb, t_log* logger){
 
             if(pcb_peor_prioridad != NULL && socket_elegido_para_desalojar != -1){
                 log_info(logger, "## (%d) Prioridad: %d - Desalojado por cola más prioritaria por el proceso %d con prioridad %d", pcb_peor_prioridad->pid, pcb_peor_prioridad->prioridad_actual, pcb->pid, pcb->prioridad_actual);
-                op_code interrupcion = OP_INTERRUPT;
-                send(socket_elegido_para_desalojar, &interrupcion, sizeof(op_code), 0);
+                enviar_interrupcion(socket_elegido_para_desalojar, pcb_peor_prioridad->pid);
             }
         }
     }

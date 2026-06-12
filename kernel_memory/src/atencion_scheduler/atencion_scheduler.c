@@ -434,8 +434,11 @@ void km_atencion_scheduler_atender(int fd, configKernelMemory *cfg, t_log *logge
 
         if (!procesar_operacion_scheduler(op, buffer, fd, cfg, logger, on_contexto_creado,
                                           mtx_envio_sch)) {
-            buffer_destroy(buffer);
-            break;
+            /* La operación falló (ej: MEM_ALLOC sin espacio, MEM_FREE inexistente),
+             * pero el payload ya se consumió completo: el stream sigue alineado.
+             * No cortamos la conexión con el scheduler por un error de negocio. */
+            log_warning(logger, "Operación del scheduler falló (op=%d); se continúa atendiendo",
+                        (int)op);
         }
 
         buffer_destroy(buffer);
