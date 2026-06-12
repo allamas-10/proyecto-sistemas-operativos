@@ -152,6 +152,16 @@ static int stick_conectar(const char *ip, const char *port) {
  * Devuelve el entry o NULL si ningún stick lo cubre.
  * Debe llamarse con g_mtx tomado.
  */
+static t_stick_entry *buscar_stick_conteniendo(uint32_t dir_fisica) {
+    for (int i = 0; i < list_size(g_sticks); i++) {
+        t_stick_entry *s = list_get(g_sticks, i);
+        if (dir_fisica >= s->base && dir_fisica < s->base + s->size) {
+            return s;
+        }
+    }
+    return NULL;
+}
+
 static t_stick_entry *buscar_stick_para(uint32_t dir_fisica, uint32_t tam) {
     for (int i = 0; i < list_size(g_sticks); i++) {
         t_stick_entry *s = list_get(g_sticks, i);
@@ -160,6 +170,119 @@ static t_stick_entry *buscar_stick_para(uint32_t dir_fisica, uint32_t tam) {
         }
     }
     return NULL;
+}
+
+int km_sticks_rango_valido(uint32_t dir_fisica, uint32_t tam, t_log *logger) {
+    if (tam == 0) {
+        return 0;
+    }
+    if (dir_fisica + tam < dir_fisica) {
+        log_error(logger, "STICK: overflow en rango dir=%u tam=%u", dir_fisica, tam);
+        return -1;
+    }
+
+    km_sticks_init();
+    pthread_mutex_lock(&g_mtx);
+
+    if (list_is_empty(g_sticks)) {
+        pthread_mutex_unlock(&g_mtx);
+        log_error(logger, "STICK: sin sticks conectados (dir=%u tam=%u)", dir_fisica, tam);
+        return -1;
+    }
+
+    uint32_t fin = dir_fisica + tam;
+    uint32_t total = 0;
+    for (int i = 0; i < list_size(g_sticks); i++) {
+        t_stick_entry *s = list_get(g_sticks, i);
+        total = s->base + s->size;
+    }
+
+    if (fin > total) {
+        pthread_mutex_unlock(&g_mtx);
+        log_error(logger, "STICK: rango [%u..%u) excede memoria total (%u)", dir_fisica, fin, total);
+        return -1;
+    }
+
+    uint32_t cursor = dir_fisica;
+    while (cursor < fin) {
+        t_stick_entry *s = buscar_stick_conteniendo(cursor);
+        if (s == NULL) {
+            pthread_mutex_unlock(&g_mtx);
+            log_error(logger, "STICK: hueco sin stick en dir=%u (rango [%u..%u))", cursor, dir_fisica, fin);
+            return -1;
+        }
+        uint32_t limite_stick = s->base + s->size;
+        cursor = fin < limite_stick ? fin : limite_stick;
+    }
+
+    pthread_mutex_unlock(&g_mtx);
+    return 0;
+}
+
+t_tramo_stick *km_sticks_descomponer_rango(uint32_t dir_fisica, uint32_t tam,
+                                            uint32_t *out_cant, t_log *logger) {
+    if (out_cant == NULL) {
+        return NULL;
+    }
+    *out_cant = 0;
+
+    if (km_sticks_rango_valido(dir_fisica, tam, logger) != 0) {
+        return NULL;
+    }
+
+    km_sticks_init();
+    pthread_mutex_lock(&g_mtx);
+
+    uint32_t capacidad = 4;
+    uint32_t cant = 0;
+    t_tramo_stick *tramos = malloc(sizeof(t_tramo_stick) * capacidad);
+    if (tramos == NULL) {
+        pthread_mutex_unlock(&g_mtx);
+        return NULL;
+    }
+
+    uint32_t restante = tam;
+    uint32_t cursor = dir_fisica;
+
+    while (restante > 0) {
+        t_stick_entry *s = buscar_stick_conteniendo(cursor);
+        if (s == NULL) {
+            free(tramos);
+            pthread_mutex_unlock(&g_mtx);
+            log_error(logger, "STICK: no se pudo descomponer dir=%u", cursor);
+            return NULL;
+        }
+
+        uint32_t limite_stick = s->base + s->size;
+        uint32_t disp = limite_stick - cursor;
+        uint32_t chunk = restante < disp ? restante : disp;
+
+        if (cant >= capacidad) {
+            capacidad *= 2;
+            t_tramo_stick *nuevo = realloc(tramos, sizeof(t_tramo_stick) * capacidad);
+            if (nuevo == NULL) {
+                free(tramos);
+                pthread_mutex_unlock(&g_mtx);
+                return NULL;
+            }
+            tramos = nuevo;
+        }
+
+        strncpy(tramos[cant].ip, s->ip, INET_ADDRSTRLEN - 1);
+        tramos[cant].ip[INET_ADDRSTRLEN - 1] = '\0';
+        strncpy(tramos[cant].port, s->port, 7);
+        tramos[cant].port[7] = '\0';
+        tramos[cant].offset = cursor - s->base;
+        tramos[cant].tam = chunk;
+        cant++;
+
+        cursor += chunk;
+        restante -= chunk;
+    }
+
+    pthread_mutex_unlock(&g_mtx);
+    *out_cant = cant;
+    return tramos;
 }
 
 /*
@@ -199,88 +322,139 @@ int km_sticks_resolver_direccion(uint32_t dir_fisica, uint32_t tam,
  * KM actúa aquí como proxy: conecta al MS, pide los datos y los devuelve.
  * Esto es usado para operaciones de lectura pedidas por el Kernel Scheduler.
  */
-int km_sticks_leer(uint32_t dir_fisica, uint32_t tam, void *out, t_log *logger) {
-    km_sticks_init();
-
-    /* Resolver qué stick cubre esta dirección y calcular el offset interno. */
-    char     ip[INET_ADDRSTRLEN] = "";
-    char     port[8]             = "";
-    uint32_t offset              = 0;
-
-    if (km_sticks_resolver_direccion(dir_fisica, tam, ip, port, &offset, logger) != 0) {
+int km_sticks_leer_rango(uint32_t dir_fisica, uint32_t tam, void *out, t_log *logger) {
+    if (out == NULL) {
         return -1;
     }
 
-    int fd = stick_conectar(ip, port);
-    if (fd < 0) {
-        log_error(logger, "MS_LEER: no se pudo conectar al stick %s:%s", ip, port);
+    uint32_t cant = 0;
+    t_tramo_stick *tramos = km_sticks_descomponer_rango(dir_fisica, tam, &cant, logger);
+    if (tramos == NULL || cant == 0) {
+        free(tramos);
         return -1;
     }
 
-    /* Enviar pedido de lectura: [op_code][uint32 size][uint32 offset][uint32 tam] */
-    t_buffer *req = buffer_create(sizeof(uint32_t) * 2);
-    buffer_add_uint32(req, offset);
-    buffer_add_uint32(req, tam);
-    enviar_paquete(fd, OP_MS_LEER, req);
-    buffer_destroy(req);
+    uint32_t offset_out = 0;
+    for (uint32_t i = 0; i < cant; i++) {
+        int fd = stick_conectar(tramos[i].ip, tramos[i].port);
+        if (fd < 0) {
+            log_error(logger, "MS_LEER: no se pudo conectar al stick %s:%s", tramos[i].ip, tramos[i].port);
+            free(tramos);
+            return -1;
+        }
 
-    /* Recibir respuesta: [op_code][uint32 payload_size][tam bytes de datos] */
-    op_code op;
-    if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) { close(fd); return -1; }
-    uint32_t resp_size;
-    if (recv(fd, &resp_size, sizeof(uint32_t), MSG_WAITALL) <= 0) { close(fd); return -1; }
-    t_buffer *resp = buffer_create(resp_size);
-    if (resp == NULL) { close(fd); return -1; }
-    if (recv(fd, resp->stream, resp_size, MSG_WAITALL) <= 0) {
-        buffer_destroy(resp); close(fd); return -1;
+        t_buffer *req = buffer_create(sizeof(uint32_t) * 2);
+        buffer_add_uint32(req, tramos[i].offset);
+        buffer_add_uint32(req, tramos[i].tam);
+        enviar_paquete(fd, OP_MS_LEER, req);
+        buffer_destroy(req);
+
+        op_code op;
+        if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
+            close(fd);
+            free(tramos);
+            return -1;
+        }
+        uint32_t resp_size;
+        if (recv(fd, &resp_size, sizeof(uint32_t), MSG_WAITALL) <= 0) {
+            close(fd);
+            free(tramos);
+            return -1;
+        }
+        t_buffer *resp = buffer_create(resp_size);
+        if (resp == NULL || recv(fd, resp->stream, resp_size, MSG_WAITALL) <= 0) {
+            buffer_destroy(resp);
+            close(fd);
+            free(tramos);
+            return -1;
+        }
+        buffer_read(resp, (char *)out + offset_out, tramos[i].tam);
+        buffer_destroy(resp);
+        close(fd);
+
+        offset_out += tramos[i].tam;
     }
-    buffer_read(resp, out, tam);
-    buffer_destroy(resp);
-    close(fd);
 
-    log_info(logger, "## MS_LEER OK: dir_fisica=%u offset_stick=%u tam=%u rango=[%u..%u)",
-             dir_fisica, offset, tam, dir_fisica, dir_fisica + tam);
+    free(tramos);
+    log_info(logger, "## MS_LEER OK: dir_fisica=%u tam=%u rango=[%u..%u)",
+             dir_fisica, tam, dir_fisica, dir_fisica + tam);
     return 0;
 }
 
-/*
- * Escribe 'tam' bytes de 'data' en la dirección física 'dir_fisica' del
- * Memory Stick correspondiente.
- *
- * KM actúa aquí como proxy: conecta al MS y envía los datos.
- * Esto es usado para operaciones de escritura pedidas por el Kernel Scheduler.
- */
-int km_sticks_escribir(uint32_t dir_fisica, uint32_t tam, const void *data, t_log *logger) {
-    km_sticks_init();
-
-    char     ip[INET_ADDRSTRLEN] = "";
-    char     port[8]             = "";
-    uint32_t offset              = 0;
-
-    if (km_sticks_resolver_direccion(dir_fisica, tam, ip, port, &offset, logger) != 0) {
+int km_sticks_escribir_rango(uint32_t dir_fisica, uint32_t tam, const void *data, t_log *logger) {
+    if (data == NULL && tam > 0) {
         return -1;
     }
 
-    int fd = stick_conectar(ip, port);
-    if (fd < 0) {
-        log_error(logger, "MS_ESCRIBIR: no se pudo conectar al stick %s:%s", ip, port);
+    uint32_t cant = 0;
+    t_tramo_stick *tramos = km_sticks_descomponer_rango(dir_fisica, tam, &cant, logger);
+    if (tramos == NULL || cant == 0) {
+        free(tramos);
         return -1;
     }
 
-    /* Enviar pedido de escritura: [op_code][uint32 size][uint32 offset][uint32 tam][datos] */
-    t_buffer *req = buffer_create(sizeof(uint32_t) * 2 + tam);
-    buffer_add_uint32(req, offset);
-    buffer_add_uint32(req, tam);
-    buffer_add(req, (void *)data, tam);
-    enviar_paquete(fd, OP_MS_ESCRIBIR, req);
-    buffer_destroy(req);
+    uint32_t offset_in = 0;
+    for (uint32_t i = 0; i < cant; i++) {
+        int fd = stick_conectar(tramos[i].ip, tramos[i].port);
+        if (fd < 0) {
+            log_error(logger, "MS_ESCRIBIR: no se pudo conectar al stick %s:%s",
+                      tramos[i].ip, tramos[i].port);
+            free(tramos);
+            return -1;
+        }
 
-    /* Recibir confirmación: solo [op_code = OP_MS_OK_ESCRITURA], sin payload */
-    op_code op;
-    if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) { close(fd); return -1; }
-    close(fd);
+        t_buffer *req = buffer_create(sizeof(uint32_t) * 2 + tramos[i].tam);
+        buffer_add_uint32(req, tramos[i].offset);
+        buffer_add_uint32(req, tramos[i].tam);
+        buffer_add(req, (void *)((const char *)data + offset_in), tramos[i].tam);
+        enviar_paquete(fd, OP_MS_ESCRIBIR, req);
+        buffer_destroy(req);
 
-    log_info(logger, "## MS_ESCRIBIR OK: dir_fisica=%u offset_stick=%u tam=%u rango=[%u..%u) datos enviados al stick",
-             dir_fisica, offset, tam, dir_fisica, dir_fisica + tam);
+        op_code op;
+        if (recv(fd, &op, sizeof(op_code), MSG_WAITALL) <= 0) {
+            close(fd);
+            free(tramos);
+            return -1;
+        }
+        close(fd);
+        offset_in += tramos[i].tam;
+    }
+
+    free(tramos);
+    log_info(logger, "## MS_ESCRIBIR OK: dir_fisica=%u tam=%u rango=[%u..%u)",
+             dir_fisica, tam, dir_fisica, dir_fisica + tam);
     return 0;
+}
+
+int km_sticks_mover_rango(uint32_t src, uint32_t dst, uint32_t tam, t_log *logger) {
+    if (tam == 0) {
+        return 0;
+    }
+    if (km_sticks_rango_valido(src, tam, logger) != 0 || km_sticks_rango_valido(dst, tam, logger) != 0) {
+        return -1;
+    }
+
+    void *buf = malloc(tam);
+    if (buf == NULL) {
+        return -1;
+    }
+
+    int ok = km_sticks_leer_rango(src, tam, buf, logger);
+    if (ok == 0) {
+        ok = km_sticks_escribir_rango(dst, tam, buf, logger);
+    }
+    free(buf);
+
+    if (ok == 0) {
+        log_info(logger, "## MS_MOVER OK: [%u..%u) → [%u..%u) tam=%u", src, src + tam, dst, dst + tam, tam);
+    }
+    return ok;
+}
+
+int km_sticks_leer(uint32_t dir_fisica, uint32_t tam, void *out, t_log *logger) {
+    return km_sticks_leer_rango(dir_fisica, tam, out, logger);
+}
+
+int km_sticks_escribir(uint32_t dir_fisica, uint32_t tam, const void *data, t_log *logger) {
+    return km_sticks_escribir_rango(dir_fisica, tam, data, logger);
 }

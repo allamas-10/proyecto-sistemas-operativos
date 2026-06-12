@@ -1,6 +1,7 @@
 #include "atencion_scheduler.h"
 
 #include "contexto_proceso/contexto_proceso.h"
+#include "memoria/km_compactacion.h"
 #include "memoria/km_memoria_fisica.h"
 #include "memoria/km_segmentos.h"
 #include "memoria/km_sticks.h"
@@ -119,6 +120,15 @@ static bool atender_mem_alloc(t_buffer *buffer, configKernelMemory *cfg, t_log *
     }
 
     uint32_t base_fisica = km_memoria_fisica_asignar(tamanio, cfg->allocationStrategy, logger);
+    if (base_fisica == UINT32_MAX &&
+        km_memoria_fisica_total_libre() >= tamanio &&
+        km_memoria_fisica_mayor_hueco_libre() < tamanio) {
+        log_info(logger, "## MEM_ALLOC: fragmentación detectada (libre=%u, mayor_hueco=%u, pedido=%u)",
+                 km_memoria_fisica_total_libre(), km_memoria_fisica_mayor_hueco_libre(), tamanio);
+        if (km_compactar_memoria(cfg->compactionDelay, logger) == 0) {
+            base_fisica = km_memoria_fisica_asignar(tamanio, cfg->allocationStrategy, logger);
+        }
+    }
     if (base_fisica == UINT32_MAX) {
         log_error(logger, "MEM_ALLOC: sin memoria física para pid=%u tam=%u", pid, tamanio);
         return false;
@@ -131,9 +141,14 @@ static bool atender_mem_alloc(t_buffer *buffer, configKernelMemory *cfg, t_log *
     }
 
     /* Reservar el segmento también en el Memory Stick (inicialización en cero). */
+    if (km_sticks_rango_valido(base_fisica, tamanio, logger) != 0) {
+        km_proceso_liberar_segmento(pid, id_segmento, cfg->allocationStrategy, logger, true);
+        return false;
+    }
+
     void *ceros = calloc(1, tamanio);
     if (ceros != NULL) {
-        if (km_sticks_escribir(base_fisica, tamanio, ceros, logger) == 0) {
+        if (km_sticks_escribir_rango(base_fisica, tamanio, ceros, logger) == 0) {
             log_info(logger,
                      "## PID: %u - Segmento %u inicializado en Memory Stick (base_fisica=%u tam=%u)",
                      pid, id_segmento, base_fisica, tamanio);
@@ -287,15 +302,19 @@ static bool atender_leer_memoria(t_buffer *buffer, int fd, configKernelMemory *c
 
     uint32_t dir_fisica = 0;
     int ok = km_segmentos_traducir(pid, dir_logica, tam, cfg->segmentMaxSize, &dir_fisica, logger);
-    if (ok == 0) {
+    if (ok != 0) {
+        memset(datos, 0, tam);
+    } else if (km_sticks_rango_valido(dir_fisica, tam, logger) != 0) {
+        log_error(logger, "LEER_MEMORIA: rango físico inválido pid=%u dir_fisica=%u tam=%u",
+                  pid, dir_fisica, tam);
+        memset(datos, 0, tam);
+    } else {
         log_info(logger, "## PID: %u - Lectura - Dir. Física: %u - Tamaño: %u (dir_logica=%u)",
                  pid, dir_fisica, tam, dir_logica);
-        if (km_sticks_leer(dir_fisica, tam, datos, logger) != 0) {
+        if (km_sticks_leer_rango(dir_fisica, tam, datos, logger) != 0) {
             log_error(logger, "LEER_MEMORIA: fallo al leer del stick (pid=%u dir=%u)", pid, dir_logica);
             memset(datos, 0, tam);
         }
-    } else {
-        memset(datos, 0, tam);
     }
 
     t_buffer *resp = buffer_create(sizeof(uint32_t) * 2 + tam);
@@ -337,10 +356,17 @@ static bool atender_escribir_memoria(t_buffer *buffer, int fd, configKernelMemor
 
     uint32_t dir_fisica = 0;
     int ok = km_segmentos_traducir(pid, dir_logica, tam, cfg->segmentMaxSize, &dir_fisica, logger);
-    if (ok == 0) {
+    if (ok == 0 && km_sticks_rango_valido(dir_fisica, tam, logger) == 0) {
         log_info(logger, "## PID: %u - Escritura - Dir. Física: %u - Tamaño: %u (dir_logica=%u)",
                  pid, dir_fisica, tam, dir_logica);
-        km_sticks_escribir(dir_fisica, tam, datos, logger);
+        if (km_sticks_escribir_rango(dir_fisica, tam, datos, logger) != 0) {
+            log_error(logger, "ESCRIBIR_MEMORIA: fallo al escribir en stick (pid=%u dir=%u)", pid, dir_logica);
+        }
+    } else if (ok != 0) {
+        log_error(logger, "ESCRIBIR_MEMORIA: SEG_FAULT pid=%u dir_logica=%u", pid, dir_logica);
+    } else {
+        log_error(logger, "ESCRIBIR_MEMORIA: rango físico inválido pid=%u dir_fisica=%u tam=%u",
+                  pid, dir_fisica, tam);
     }
     free(datos);
 

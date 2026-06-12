@@ -55,4 +55,17 @@ typedef struct {
 /** Invoca `fn` por cada segmento del PID (bajo mutex). */
 void km_segmentos_por_cada(uint32_t pid, void (*fn)(const t_info_segmento *info, void *ud), void *ud);
 
+typedef struct {
+    uint32_t pid;
+    uint32_t id_segmento;
+    uint32_t base_fisica;
+    uint32_t limite;
+} t_segmento_info_global;
+
+/** Invoca `fn` por cada segmento del sistema (bajo mutex). */
+void km_segmentos_por_cada_global(void (*fn)(const t_segmento_info_global *info, void *ud), void *ud);
+
+/** Actualiza la base física de un segmento (p. ej. tras compactación). */
+void km_segmentos_set_base(uint32_t pid, uint32_t id_segmento, uint32_t nueva_base, t_log *logger);
+
 #endif

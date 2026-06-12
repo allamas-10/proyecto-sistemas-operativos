@@ -197,3 +197,34 @@ void km_segmentos_por_cada(uint32_t pid, void (*fn)(const t_info_segmento *info,
     }
     pthread_mutex_unlock(&g_mtx);
 }
+
+void km_segmentos_por_cada_global(void (*fn)(const t_segmento_info_global *info, void *ud), void *ud) {
+    if (fn == NULL) {
+        return;
+    }
+    km_segmentos_init();
+    pthread_mutex_lock(&g_mtx);
+    for (int i = 0; i < list_size(g_tabla); i++) {
+        t_segmento *s = list_get(g_tabla, i);
+        t_segmento_info_global info = {
+            .pid = s->pid,
+            .id_segmento = s->id_segmento,
+            .base_fisica = s->base_fisica,
+            .limite = s->limite,
+        };
+        fn(&info, ud);
+    }
+    pthread_mutex_unlock(&g_mtx);
+}
+
+void km_segmentos_set_base(uint32_t pid, uint32_t id_segmento, uint32_t nueva_base, t_log *logger) {
+    km_segmentos_init();
+    pthread_mutex_lock(&g_mtx);
+    t_segmento *s = buscar_segmento_sin_lock(pid, id_segmento);
+    if (s != NULL) {
+        log_info(logger, "## Segmento reubicado: pid=%u id=%u base %u → %u",
+                 pid, id_segmento, s->base_fisica, nueva_base);
+        s->base_fisica = nueva_base;
+    }
+    pthread_mutex_unlock(&g_mtx);
+}
