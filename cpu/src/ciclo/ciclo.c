@@ -21,7 +21,7 @@
  // Fetchear
 char* fetch(uint32_t pid, t_registros* regs, int fd_memory)
 {
-    log_info(logger, "## PID: %d - FETCH - Program Counter: %d", pid, regs->PC);
+    log_info(logger, "## PID: %u - FETCH - Program Counter: %u", pid, regs->PC);
     enviar_cod_op(fd_memory, OP_FETCH_INSTRUCCION);
     enviar_uint32(fd_memory, pid);
     enviar_uint32(fd_memory, regs->PC);
@@ -389,6 +389,7 @@ t_resultado_execute execute(t_instruccion inst, t_registros* regs)
     }
     log_info(logger, "## PID: %u - Ejecutando: %s - %s",
              g_pid_actual, nombres_instruccion[inst.tipo], params);
+
     return tabla_execute[inst.tipo](inst, regs);
 }
  
@@ -415,6 +416,7 @@ t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memo
         // Check Interrupt
         if (check_interrupt(fd_scheduler)) {
             log_info(logger, "## Interrupción recibida");
+
             t_resultado_ciclo resultado_ciclo;
             resultado_ciclo.motivo = MOTIVO_INTERRUPCION;
             resultado_ciclo.inst = inst;
