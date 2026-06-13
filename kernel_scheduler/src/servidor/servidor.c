@@ -174,11 +174,13 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         case OP_MEM_ALLOC:
         case OP_MEM_FREE:
         {
-            reenviar_paquete_a_memoria(socket_memory, cod_op, buffer);
-            buffer_destroy(buffer);
             log_info(logger, "## (%d) - Solicitó syscall: %s", pcb_actual->pid,
                      cod_op == OP_MEM_ALLOC ? "MEM_ALLOC" : "MEM_FREE");
-            meter_en_ready(pcb_actual, logger);
+            // El proceso queda bloqueado hasta que KM confirme (un MEM_ALLOC
+            // puede disparar compactación y demorar varios segundos).
+            bloquear_esperando_memoria(pcb_actual);
+            reenviar_paquete_a_memoria(socket_memory, cod_op, buffer);
+            buffer_destroy(buffer);
             break;
         }
         case OP_PROCESO_SEG_FAULT:
@@ -257,8 +259,11 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
             }
         }
         else if(cod_op == OP_FIN_CON_DATOS){
+            // No remover la petición todavía: el handler de OP_OK_ESCRITURA la
+            // busca en la cola (por pid) para despertarnos con el semáforo.
             pthread_mutex_lock(&interfaz->mutex_cola);
-            t_peticion_io* peticion_terminada = list_remove(interfaz->procesos_bloqueados, 0);
+            t_peticion_io* peticion_terminada = list_is_empty(interfaz->procesos_bloqueados)
+                ? NULL : list_get(interfaz->procesos_bloqueados, 0);
             pthread_mutex_unlock(&interfaz->mutex_cola);
 
             // Consumir el payload siempre, aunque no haya petición pendiente (mantiene el stream alineado)
@@ -278,8 +283,13 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
 
             solicitar_escritura_a_memoria(socket_memory, peticion_terminada->pcb->pid, peticion_terminada->dir, peticion_terminada->tam, texto_ingresado);
             sem_wait(&interfaz->sem_espera_memoria);
+
+            pthread_mutex_lock(&interfaz->mutex_cola);
+            list_remove(interfaz->procesos_bloqueados, 0);
+            pthread_mutex_unlock(&interfaz->mutex_cola);
+
             log_info(logger, "## (%d) finalizó IO y pasa a READY", peticion_terminada->pcb->pid);
-            
+
             meter_en_ready(peticion_terminada->pcb, logger);
             free(texto_ingresado);
             free(peticion_terminada);

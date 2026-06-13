@@ -61,7 +61,11 @@ typedef enum{
     // Envía: [uint32 pid][uint32 dir_logica][uint32 tam]
     // Recibe: [int32 resultado (0=ok, -1=segfault)][char ip[16]][char port[8]][uint32 offset]
     OP_TRADUCIR_DIRECCION,
-    OP_PROCESO_SEG_FAULT
+    OP_PROCESO_SEG_FAULT,
+    /** Kernel Memory → Kernel Scheduler: resultado de MEM_ALLOC/MEM_FREE
+     * (payload: uint32 pid + int32 resultado, 0=OK). El scheduler mantiene
+     * bloqueado al proceso hasta recibirla (el alloc puede compactar). */
+    OP_RESPUESTA_MEM
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */

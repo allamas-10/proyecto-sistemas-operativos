@@ -7,6 +7,8 @@ t_list* lista_ejecuciones;
 t_list* lista_interfaces_conectadas;
 t_list* lista_global_mutex;
 t_list* lista_colas_multinivel;
+t_list* lista_espera_memoria;
+pthread_mutex_t mutex_espera_memoria;
 
 pthread_mutex_t mutex_NEW;
 pthread_mutex_t mutex_READY;
@@ -120,6 +122,8 @@ void iniciar_planificador(){
     lista_ejecuciones = list_create();
     lista_interfaces_conectadas = list_create();
     lista_global_mutex = list_create();
+    lista_espera_memoria = list_create();
+    pthread_mutex_init(&mutex_espera_memoria, NULL);
 
     //Se inician los mutex
     pthread_mutex_init(&mutex_NEW, NULL);
@@ -251,7 +255,7 @@ void* hilo_corto_plazo(void* args){
         pcb_a_ejecutar->estado = EXEC;
 
         t_cpu* cpu_libre = obtener_cpu_libre();
-        registrar_ejecucion(cpu_libre, pcb_a_ejecutar);
+        uint32_t seq_dispatch = registrar_ejecucion(cpu_libre, pcb_a_ejecutar);
         log_info(temp_args->log_sc, "## (%d) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
         
         
@@ -275,7 +279,7 @@ void* hilo_corto_plazo(void* args){
         }
 
         if(necesita_quantum){
-            iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, valor_quantum, temp_args->log_sc);
+            iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, seq_dispatch, valor_quantum, temp_args->log_sc);
         }
     }
 
@@ -324,11 +328,13 @@ void* hilo_timer_quantum(void* args){
     t_args_quantum* temp_args = (t_args_quantum*) args;
     int socket_cpu = temp_args->fd_cpu;
     uint32_t pid_objetivo = temp_args->pid_a_monitorear;
+    uint32_t seq_dispatch = temp_args->seq_dispatch;
     int valor_quantum = temp_args->valor_quantum;
 
     usleep(valor_quantum * 1000);
 
-    if(existe_en_lista(socket_cpu, pid_objetivo)){
+    // seq_dispatch evita que un timer viejo desaloje al mismo PID re-despachado
+    if(existe_en_lista(socket_cpu, pid_objetivo, seq_dispatch)){
 
         log_info((t_log*)temp_args->log_sc, "## (%d) - Desalojado por fin de quantum", pid_objetivo);
         enviar_interrupcion(socket_cpu, pid_objetivo);
@@ -347,12 +353,13 @@ t_cpu* obtener_cpu_libre(){
     return (t_cpu*)p;
 }
 
-void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc){
+void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, uint32_t seq_dispatch, int valor_quantum, t_log* log_sc){
     pthread_t thread_quantum;
 
     t_args_quantum* args = malloc(sizeof(t_args_quantum));
     args->fd_cpu = socket_actual;
     args->pid_a_monitorear = pcb->pid;
+    args->seq_dispatch = seq_dispatch;
     args->valor_quantum = valor_quantum;
     args->log_sc = log_sc;
 
@@ -361,17 +368,21 @@ void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_lo
     return;
 }
 
-void registrar_ejecucion(t_cpu* cpu, t_pcb* pcb){
+static uint32_t seq_dispatch_global = 0;
+
+uint32_t registrar_ejecucion(t_cpu* cpu, t_pcb* pcb){
 
     t_ejecucion* ejec = malloc(sizeof(t_ejecucion));
     ejec->socket_cpu = cpu->socket;
     ejec->cpu_id = cpu->id;
     ejec->pcb = pcb;
     pthread_mutex_lock(&mutex_ejecuciones);
+    ejec->seq_dispatch = ++seq_dispatch_global;
+    uint32_t seq = ejec->seq_dispatch;
     list_add(lista_ejecuciones, ejec);
     pthread_mutex_unlock(&mutex_ejecuciones);
 
-    return;
+    return seq;
 }
 void borrar_ejecucion(int socket, uint32_t pid){
 
@@ -407,13 +418,13 @@ t_pcb* obtener_pcb_ejecucion(int socket){
 
 }
 
-bool existe_en_lista(int socket, uint32_t pid){
+bool existe_en_lista(int socket, uint32_t pid, uint32_t seq_dispatch){
 
     pthread_mutex_lock(&mutex_ejecuciones);
 
     bool _es_la_ejecucion_buscada(void* p){
         t_ejecucion* e = (t_ejecucion*) p;
-        return e->socket_cpu == socket && e->pcb->pid == pid; 
+        return e->socket_cpu == socket && e->pcb->pid == pid && e->seq_dispatch == seq_dispatch;
     }
     t_ejecucion* encontrado = list_find(lista_ejecuciones, _es_la_ejecucion_buscada);
 
@@ -814,6 +825,21 @@ void actualizar_en_colas_ready(t_pcb* pcb){
         pthread_mutex_unlock(&cola_nueva->mutex_cola);
     }
     return;
+}
+
+void bloquear_esperando_memoria(t_pcb* pcb){
+    pcb->estado = BLOCK;
+    pthread_mutex_lock(&mutex_espera_memoria);
+    list_add(lista_espera_memoria, pcb);
+    pthread_mutex_unlock(&mutex_espera_memoria);
+}
+
+t_pcb* desbloquear_esperando_memoria(uint32_t pid){
+    pthread_mutex_lock(&mutex_espera_memoria);
+    bool _es_el_pid(void* p){ return ((t_pcb*)p)->pid == pid; }
+    t_pcb* pcb = list_remove_by_condition(lista_espera_memoria, _es_el_pid);
+    pthread_mutex_unlock(&mutex_espera_memoria);
+    return pcb;
 }
 
 void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger){

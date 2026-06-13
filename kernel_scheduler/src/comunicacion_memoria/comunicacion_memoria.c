@@ -106,6 +106,29 @@ void* hilo_escucha_memoria(void* args){
 
             break;
 
+        case OP_RESPUESTA_MEM:
+        {
+            recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
+            t_buffer* buffer_mem = buffer_create(size);
+            recv(fd_memory, buffer_mem->stream, size, MSG_WAITALL);
+            uint32_t pid_mem = buffer_read_uint32(buffer_mem);
+            int32_t resultado_mem = 0;
+            buffer_read(buffer_mem, &resultado_mem, sizeof(int32_t));
+            buffer_destroy(buffer_mem);
+
+            t_pcb* pcb_mem = desbloquear_esperando_memoria(pid_mem);
+            if(pcb_mem == NULL){
+                log_warning(logger, "OP_RESPUESTA_MEM para pid %d pero no estaba esperando", pid_mem);
+                break;
+            }
+            if(resultado_mem != 0){
+                log_error(logger, "## (%d) MEM_ALLOC/MEM_FREE falló en Kernel Memory (resultado=%d)",
+                          pid_mem, resultado_mem);
+            }
+            meter_en_ready(pcb_mem, logger);
+            break;
+        }
+
         case OP_OK_ESCRITURA:
             recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
             t_buffer* buffer_ok = buffer_create(size);

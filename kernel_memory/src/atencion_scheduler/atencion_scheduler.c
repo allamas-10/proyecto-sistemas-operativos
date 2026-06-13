@@ -96,6 +96,20 @@ static bool atender_mutex(t_buffer *buffer, t_log *logger, const char *operacion
     return true;
 }
 
+static void enviar_respuesta_scheduler(int fd, op_code op, t_buffer *resp,
+                                       pthread_mutex_t *mtx_envio_sch);
+
+/* Notifica al scheduler el resultado de un MEM_ALLOC/MEM_FREE para que
+ * desbloquee al proceso que lo pidió. */
+static void responder_resultado_mem(int fd, uint32_t pid, int32_t resultado,
+                                    pthread_mutex_t *mtx_envio_sch) {
+    t_buffer *resp = buffer_create(sizeof(uint32_t) + sizeof(int32_t));
+    buffer_add_uint32(resp, pid);
+    buffer_add(resp, &resultado, sizeof(int32_t));
+    enviar_respuesta_scheduler(fd, OP_RESPUESTA_MEM, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+}
+
 static bool atender_mem_alloc(t_buffer *buffer, configKernelMemory *cfg, t_log *logger) {
     uint32_t pid = 0;
     if (!leer_pid(buffer, &pid, logger, "MEM_ALLOC")) {
@@ -395,10 +409,20 @@ static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, int fd, c
         return atender_mutex(buffer, logger, "MUTEX_LOCK");
     case OP_MUTEX_UNLOCK:
         return atender_mutex(buffer, logger, "MUTEX_UNLOCK");
-    case OP_MEM_ALLOC:
-        return atender_mem_alloc(buffer, cfg, logger);
-    case OP_MEM_FREE:
-        return atender_mem_free(buffer, cfg, logger);
+    case OP_MEM_ALLOC: {
+        uint32_t pid_alloc = 0;
+        memcpy(&pid_alloc, buffer->stream, sizeof(uint32_t));
+        bool ok = atender_mem_alloc(buffer, cfg, logger);
+        responder_resultado_mem(fd, pid_alloc, ok ? 0 : -1, mtx_envio_sch);
+        return ok;
+    }
+    case OP_MEM_FREE: {
+        uint32_t pid_free = 0;
+        memcpy(&pid_free, buffer->stream, sizeof(uint32_t));
+        bool ok = atender_mem_free(buffer, cfg, logger);
+        responder_resultado_mem(fd, pid_free, ok ? 0 : -1, mtx_envio_sch);
+        return ok;
+    }
     case OP_SLEEP:
         return atender_sleep(buffer, logger);
     case OP_STDOUT:

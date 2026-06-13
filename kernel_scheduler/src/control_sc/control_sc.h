@@ -21,6 +21,10 @@ extern t_list* lista_cpus;
 extern t_list* lista_ejecuciones;
 extern t_list* lista_interfaces_conectadas;
 extern t_list* lista_global_mutex;
+/** Procesos bloqueados esperando la respuesta de Kernel Memory a un
+ * MEM_ALLOC/MEM_FREE (el alloc puede disparar compactación y demorar). */
+extern t_list* lista_espera_memoria;
+extern pthread_mutex_t mutex_espera_memoria;
 
 extern pthread_mutex_t mutex_NEW;
 extern pthread_mutex_t mutex_READY;
@@ -67,12 +71,14 @@ typedef struct{
 typedef struct{
     int fd_cpu;
     uint32_t pid_a_monitorear;
+    uint32_t seq_dispatch;
     int valor_quantum;
     t_log* log_sc;
 } t_args_quantum;
 typedef struct{
     int socket_cpu;
     uint32_t cpu_id;
+    uint32_t seq_dispatch;
     t_pcb* pcb;
 } t_ejecucion;
 
@@ -120,11 +126,11 @@ void* hilo_finalizador(void* args);
 t_pcb* planificar_segun_algoritmo(char* algoritmo);
 void enviar_interrupcion(int socket_cpu, uint32_t pid);
 t_cpu* obtener_cpu_libre();
-void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc);
-void registrar_ejecucion(t_cpu* cpu, t_pcb* pcb);
+void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, uint32_t seq_dispatch, int valor_quantum, t_log* log_sc);
+uint32_t registrar_ejecucion(t_cpu* cpu, t_pcb* pcb);
 void borrar_ejecucion(int socket, uint32_t pid);
 t_pcb* obtener_pcb_ejecucion(int socket);
-bool existe_en_lista(int socket, uint32_t pid);
+bool existe_en_lista(int socket, uint32_t pid, uint32_t seq_dispatch);
 void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer* buffer, int socket_memory);
 void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uint32_t dir, io_tipo tipo_buscado, t_log* logger, int socket_memory);
 t_interfaz_io* buscar_interfaz_por_tipo(io_tipo tipo_buscado);
@@ -137,6 +143,8 @@ t_kernel_mutex* buscar_mutex_por_nombre(char* nombre_buscado);
 void meter_en_ready(t_pcb* pcb, t_log* logger);
 void actualizar_en_colas_ready(t_pcb* pcb);
 void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger);
+void bloquear_esperando_memoria(t_pcb* pcb);
+t_pcb* desbloquear_esperando_memoria(uint32_t pid);
 
 
 #endif
