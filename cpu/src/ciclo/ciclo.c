@@ -182,8 +182,15 @@ t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) {
                             free(tramos_origen);
                             return ERROR;
     }
+        // LOG OBLIGATORIO
+        uint32_t valor = 0;
+        memcpy(&valor, (char*)buffer + offset_buffer_origen, tramos_origen[i].tam > 4 ? 4 : tramos_origen[i].tam);
+        log_info(logger, "PID: %u - Acción: LEER - Dirección Física: %u - Valor: %u",
+         g_pid_actual, tramos_origen[i].offset, valor);
+
         offset_buffer_origen += tramos_origen[i].tam;
 }
+        
 
     // 4. Escribir en DI
     uint32_t cant_destino = 0;
@@ -201,8 +208,16 @@ t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) {
                             free(tramos_destino);
                             return ERROR;
     }
+        // LOG OBLIGATORIO
+        uint32_t valor = 0;
+        memcpy(&valor, (char*)buffer + offset_buffer_destino, tramos_destino[i].tam > 4 ? 4 : tramos_destino[i].tam);
+        log_info(logger, "PID: %u - Acción: ESCRIBIR - Dirección Física: %u - Valor: %u",
+         g_pid_actual, tramos_destino[i].offset, valor);
+
         offset_buffer_destino += tramos_destino[i].tam;
 }
+        
+    
     free(buffer);
     free(tramos_origen);
     free(tramos_destino);
@@ -251,8 +266,12 @@ t_resultado_execute ejecutar_mov_in(t_instruccion inst, t_registros* regs) {
         return ERROR;
     }
 
-    log_info(logger, "## MOV_IN: pid=%u dir_logica=%u → leído %u bytes desde %s:%s",
-             g_pid_actual, dir_logica, ref_dato.tamanio, ip, port);
+    // LOG OBLIGATORIO
+    uint32_t valor = 0;
+    memcpy(&valor, ref_dato.ptr, ref_dato.tamanio);
+    log_info(logger, "PID: %u - Acción: LEER - Dirección Física: %u - Valor: %u",
+         g_pid_actual, offset, valor);
+    
     return CONTINUAR;
 }
 
@@ -297,8 +316,12 @@ t_resultado_execute ejecutar_mov_out(t_instruccion inst, t_registros* regs) {
         return ERROR;
     }
 
-    log_info(logger, "## MOV_OUT: pid=%u dir_logica=%u → escrito %u bytes en %s:%s",
-             g_pid_actual, dir_logica, ref_dato.tamanio, ip, port);
+// LOG OBLIGATORIO
+    uint32_t valor = 0;
+    memcpy(&valor, ref_dato.ptr, ref_dato.tamanio);
+    log_info(logger, "PID: %u - Acción: ESCRIBIR - Dirección Física: %u - Valor: %u",
+         g_pid_actual, offset, valor);
+    
     return CONTINUAR;
 }
  
