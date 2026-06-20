@@ -34,16 +34,24 @@ extern sem_t sem_procesos_new;
 extern sem_t sem_procesos_ready;
 extern sem_t sem_cpus_libres;
 extern sem_t sem_procesos_exit;
+extern sem_t sem_cpus_desalojadas;
 
 extern char* algoritmo_global;
+extern bool compactacion_en_curso;
+
 
 typedef enum { NEW, READY, EXEC, BLOCK, EXIT, SUSP_READY, SUSP_BLOCK } t_estado;
 
 typedef struct{
     uint32_t pid;
+    bool en_syscall_memoria;
+    bool interrupcion_pendiente;
+    bool interrupcion_enviada;
     t_estado estado;
     uint32_t prioridad_original;
     uint32_t prioridad_actual;
+    sem_t sem_espera_memoria;
+    pthread_mutex_t mutex_interrupcion;
 } t_pcb;
 
 extern t_pcb* pcb_en_exe;
@@ -135,6 +143,7 @@ t_kernel_mutex* buscar_mutex_por_nombre(char* nombre_buscado);
 
 void meter_en_ready(t_pcb* pcb, t_log* logger);
 void actualizar_en_colas_ready(t_pcb* pcb);
+void disparar_interrupcion(int socket_cpu, t_pcb* pcb_victima, t_log* logger);
 void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger);
 
 

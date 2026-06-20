@@ -130,7 +130,10 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
             log_error(logger, "Desincronización: Esperábamos PID %d pero la CPU devolvió %d", pcb_actual->pid, pid);
         }
 
-        borrar_ejecucion(socket, pcb_actual->pid);
+        if(cod_op != OP_MEM_ALLOC && cod_op != OP_MEM_FREE){
+
+            borrar_ejecucion(socket, pcb_actual->pid);
+        } 
 
         switch (cod_op)
         {
@@ -172,12 +175,70 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
             break;
         }
         case OP_MEM_ALLOC:
+        {
+            uint32_t id_segmento = buffer_read_uint32(buffer);
+            uint32_t tam_segmento = buffer_read_uint32(buffer);
+            buffer_destroy(buffer);
+
+            pcb_actual->en_syscall_memoria = true;
+
+            t_buffer* buffer_memoria = buffer_create(sizeof(uint32_t) * 3);
+            buffer_add_uint32(buffer_memoria, pcb_actual->pid);
+            buffer_add_uint32(buffer_memoria, id_segmento);
+            buffer_add_uint32(buffer_memoria, tam_segmento);
+            enviar_paquete(socket_memory, OP_MEM_ALLOC, buffer_memoria);
+            buffer_destroy(buffer_memoria);
+
+            sem_wait(&pcb_actual->sem_espera_memoria);
+
+            pcb_actual->en_syscall_memoria = false;
+
+            if(pcb_actual->estado == EXIT){
+                borrar_ejecucion(socket, pcb_actual->pid);
+            }
+            else{
+                
+                pthread_mutex_lock(&pcb_actual->mutex_interrupcion);
+                pcb_actual->interrupcion_enviada = false;
+                pthread_mutex_unlock(&pcb_actual->mutex_interrupcion);
+                t_buffer* buffer_proceso = buffer_create(sizeof(uint32_t));
+                buffer_add_uint32(buffer_proceso, pcb_actual->pid);
+                enviar_paquete(socket, OP_PROCESO, buffer_proceso);
+                buffer_destroy(buffer_proceso);
+
+                if(pcb_actual->interrupcion_pendiente){
+                    disparar_interrupcion(socket, pcb_actual, logger);
+                    pcb_actual->interrupcion_pendiente = false;
+                }
+            }
+
+ 
+            break;
+        }
         case OP_MEM_FREE:
         {
-            reenviar_paquete_a_memoria(socket_memory, cod_op, buffer);
+            uint32_t id_segmento = buffer_read_uint32(buffer);
             buffer_destroy(buffer);
+            pcb_actual->en_syscall_memoria = true;
+            reenviar_paquete_a_memoria(socket_memory, cod_op, pcb_actual->pid, id_segmento);
+
+            sem_wait(&pcb_actual->sem_espera_memoria);
+            pcb_actual->en_syscall_memoria = false;
+            pthread_mutex_lock(&pcb_actual->mutex_interrupcion);
+            pcb_actual->interrupcion_enviada = false;
+            pthread_mutex_unlock(&pcb_actual->mutex_interrupcion);
+
+            t_buffer* buffer_proceso = buffer_create(sizeof(uint32_t));
+            buffer_add_uint32(buffer_proceso, pcb_actual->pid);
+            enviar_paquete(socket, OP_PROCESO, buffer_proceso);
+            buffer_destroy(buffer_proceso);
             log_info(logger, "## (%d) Solicitó syscall de memoria (op=%d)", pcb_actual->pid, (int)cod_op);
-            meter_en_ready(pcb_actual, logger);
+
+            if(pcb_actual->interrupcion_pendiente){
+                disparar_interrupcion(socket, pcb_actual, logger);
+                pcb_actual->interrupcion_pendiente = false;
+            }
+
             break;
         }
         default:
@@ -186,16 +247,19 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
             break;
         }
         
-        t_cpu* cpu_liberada = malloc(sizeof(t_cpu));
-        cpu_liberada->id = cpu_id;
-        cpu_liberada->socket = socket;
+        if(cod_op != OP_MEM_ALLOC && cod_op != OP_MEM_FREE){
 
-        pthread_mutex_lock(&mutex_lista_cpus);
-        list_add(lista_cpus, cpu_liberada);
-        pthread_mutex_unlock(&mutex_lista_cpus);
+            t_cpu* cpu_liberada = malloc(sizeof(t_cpu));
+            cpu_liberada->id = cpu_id;
+            cpu_liberada->socket = socket;
 
-        sem_post(&sem_cpus_libres);
+            pthread_mutex_lock(&mutex_lista_cpus);
+            list_add(lista_cpus, cpu_liberada);
+            pthread_mutex_unlock(&mutex_lista_cpus);
 
+            sem_post(&sem_cpus_libres);
+        }
+        
     }
     return;
 

@@ -61,7 +61,16 @@ typedef enum{
     // Envía: [uint32 pid][uint32 dir_logica][uint32 tam]
     // Recibe: [int32 resultado (0=ok, -1=segfault)][char ip[16]][char port[8]][uint32 offset]
     OP_TRADUCIR_DIRECCION,
-    OP_PROCESO_SEG_FAULT
+    OP_PROCESO_SEG_FAULT,
+    // Kernel memory le responde a sch que necesita compactar la memoria
+    OP_COMPACTACION_NECESARIA,
+    // sch a kernel memory para avisar que ya puede realizar la compactacion
+    OP_INICIAR_COMPACTACION,
+    // kernel memory a sch para avisar que ya termino la compactacion
+    OP_COMPACTACION_FINALIZADA,
+    // kernel memory a sch para decirle que ya esta listo la operacion de alloc o free
+    OP_OK_MEM_ALLOC,
+    OP_OK_MEM_FREE
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */

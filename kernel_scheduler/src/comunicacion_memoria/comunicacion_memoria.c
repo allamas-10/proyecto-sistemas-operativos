@@ -141,6 +141,66 @@ void* hilo_escucha_memoria(void* args){
                 log_warning(logger, "Llegó ok de escritura para pid %d pero no se encontró su interfaz STDIN", pid_escrito);
             }
             break;
+        case OP_COMPACTACION_NECESARIA:
+            log_info(logger, "## Inicio de compactación");
+
+            compactacion_en_curso = true;
+            pthread_mutex_lock(&mutex_ejecuciones);
+            int cpus_a_desalojar = list_size(lista_ejecuciones);
+            int cpus_reales_a_desalojar = 0;
+
+            for(int i = 0; i < cpus_a_desalojar; i++){
+
+                t_ejecucion* exec = list_get(lista_ejecuciones, i);
+                if(exec->pcb->en_syscall_memoria){
+                    exec->pcb->interrupcion_pendiente = true;
+                }
+                else{
+                    disparar_interrupcion(exec->socket_cpu, exec->pcb, logger);
+                    cpus_reales_a_desalojar++;
+                }
+            }
+            pthread_mutex_unlock(&mutex_ejecuciones);
+
+            for(int i = 0; i < cpus_reales_a_desalojar; i++){
+                sem_wait(&sem_cpus_desalojadas);
+            }
+
+            op_code orden_compactar = OP_INICIAR_COMPACTACION;
+            send(fd_memory, &orden_compactar, sizeof(op_code), 0);
+            break;
+        
+        case OP_COMPACTACION_FINALIZADA:
+            log_info(logger, "## Fin de compactación");
+            compactacion_en_curso = false;
+            break;
+        
+        case OP_OK_MEM_ALLOC:
+        case OP_OK_MEM_FREE:
+            recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
+            t_buffer* buffer_ok_mem = buffer_create(size);
+            recv(fd_memory, buffer_ok_mem->stream, size, MSG_WAITALL);
+
+            uint32_t pid_despierto = buffer_read_uint32(buffer_ok_mem);
+            buffer_destroy(buffer_ok_mem);
+        
+            t_pcb* pcb_esperando = NULL;
+            pthread_mutex_lock(&mutex_ejecuciones);
+            for(int i = 0; i < list_size(lista_ejecuciones); i++){
+                t_ejecucion* exec = list_get(lista_ejecuciones, i);
+                if(exec->pcb->pid == pid_despierto){
+                    pcb_esperando = exec->pcb;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&mutex_ejecuciones);
+
+            if(pcb_esperando != NULL){
+                sem_post(&pcb_esperando->sem_espera_memoria);
+            }
+            else{
+                log_error(logger, "Llegó respuesta de memoria para pid %d pero no está en ejecución", pid_despierto);
+            }
 
         default:
             log_warning(logger, "Mensaje desconocido de memoria\n");
@@ -174,10 +234,14 @@ void solicitar_escritura_a_memoria(int socket_memory, uint32_t pid, uint32_t dir
     buffer_destroy(buffer);
 }
 
-void reenviar_paquete_a_memoria(int socket_memory, op_code op, t_buffer *buffer){
-    if(buffer == NULL){
-        return;
-    }
-    buffer->offset = 0;
-    enviar_paquete(socket_memory, op, buffer);
+void reenviar_paquete_a_memoria(int socket_memory, op_code op, uint32_t pid, uint32_t id_segmento){
+
+    t_buffer* buffer_memoria = buffer_create(sizeof(uint32_t) * 3);
+    buffer_add_uint32(buffer_memoria, pid);
+    buffer_add_uint32(buffer_memoria, id_segmento);
+    enviar_paquete(socket_memory, op, buffer_memoria);
+    buffer_destroy(buffer_memoria);
+
+    enviar_paquete(socket_memory, op, buffer_memoria);
+    return;
 }

@@ -44,13 +44,9 @@ int cpu_ms_leer(const char *ip, const char *port, uint32_t offset,
 int cpu_ms_escribir(const char *ip, const char *port, uint32_t offset,
                     uint32_t tam, const void *data, uint32_t cpu_id);
 
-<<<<<<< HEAD
 
 // Para COPY_MEM — devuelve múltiples tramos
 t_tramo_ms* cpu_traducir_dir_multi(int fd_km, uint32_t pid, uint32_t dir_logica,
                                     uint32_t tam, uint32_t *out_cant);
             
-
-=======
->>>>>>> c7a624b34d6f607e2507a800244e829123552586
 #endif

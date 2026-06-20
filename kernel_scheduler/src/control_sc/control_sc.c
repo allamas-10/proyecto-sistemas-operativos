@@ -21,6 +21,7 @@ sem_t sem_procesos_new;
 sem_t sem_procesos_ready;
 sem_t sem_cpus_libres;
 sem_t sem_procesos_exit;
+sem_t sem_cpus_desalojadas;
 
 t_pcb* pcb_en_exe = NULL;
 pthread_mutex_t mutex_EXEC;
@@ -28,6 +29,7 @@ pthread_mutex_t mutex_EXEC;
 uint32_t pid_global = 1;
 char* algoritmo_global;
 char* desalojo_habilitado;
+bool compactacion_en_curso = false;
 
 bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc){
 
@@ -93,9 +95,14 @@ t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
 
   t_pcb* pcb = malloc(sizeof(t_pcb));
   pcb->pid = pid;
+  pcb->en_syscall_memoria = false;
+  pcb->interrupcion_pendiente = false;
+  pcb->interrupcion_enviada = false;
   pcb->prioridad_original = prioridad;
   pcb->prioridad_actual = prioridad;
   pcb->estado = NEW;
+  sem_init(&pcb->sem_espera_memoria, 0, 0);
+  pthread_mutex_init(&pcb->mutex_interrupcion, NULL);
 
   log_info(logger, "## (%d) Se crea el proceso en Estado: NEW", pcb->pid);
   return pcb;
@@ -136,6 +143,7 @@ void iniciar_planificador(){
     sem_init(&sem_procesos_ready, 0, 0);
     sem_init(&sem_cpus_libres, 0, 0);
     sem_init(&sem_procesos_exit, 0, 0);
+    sem_init(&sem_cpus_desalojadas, 0, 0);
 
 
     return;
@@ -246,9 +254,16 @@ void* hilo_corto_plazo(void* args){
 
         sem_wait(&sem_cpus_libres);
 
+        while(compactacion_en_curso){
+            usleep(1000);
+        }
+
         t_pcb* pcb_a_ejecutar = planificar_segun_algoritmo(algoritmo_global);
 
         pcb_a_ejecutar->estado = EXEC;
+        pthread_mutex_lock(&pcb_a_ejecutar->mutex_interrupcion);
+        pcb_a_ejecutar->interrupcion_enviada = false;
+        pthread_mutex_unlock(&pcb_a_ejecutar->mutex_interrupcion);
 
         t_cpu* cpu_libre = obtener_cpu_libre();
         registrar_ejecucion(cpu_libre, pcb_a_ejecutar);
@@ -318,11 +333,12 @@ void* hilo_timer_quantum(void* args){
 
     usleep(valor_quantum * 1000);
 
+    t_pcb* pcb_actual = obtener_pcb_ejecucion(socket_cpu);
+
     if(existe_en_lista(socket_cpu, pid_objetivo)){
 
         log_info((t_log*)temp_args->log_sc, "## (%d) Desalojado por fin de quantum", pid_objetivo);
-        op_code interrupcion = OP_INTERRUPT;
-        send(socket_cpu, &interrupcion, sizeof(op_code), 0);
+        disparar_interrupcion(socket_cpu, pcb_actual, (t_log*)temp_args->log_sc);
     }
 
     free(temp_args);
@@ -429,7 +445,28 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
     
     case OP_PROCESO_INTERRUPTED:
         buffer_destroy(buffer);
-        meter_en_ready(pcb, logger);
+        if(compactacion_en_curso){
+            sem_post(&sem_cpus_desalojadas);
+            pcb->estado = READY;
+            log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", pcb->pid);
+
+            if(strcmp(algoritmo_global, "CMN") == 0){
+                t_cola_ready* cola_destino = list_get(lista_colas_multinivel, pcb->prioridad_actual);
+                pthread_mutex_lock(&cola_destino->mutex_cola);
+                list_add_in_index(cola_destino->procesos, 0, pcb);
+                pthread_mutex_unlock(&cola_destino->mutex_cola);
+                log_info(logger, "## (%d) Pasa a READY en la cola %d", pcb->pid, cola_destino->nivel_prioridad);
+            }
+            else{
+                pthread_mutex_lock(&mutex_READY);
+                list_add_in_index(cola_READY, 0, pcb);
+                pthread_mutex_unlock(&mutex_READY);
+            }
+            sem_post(&sem_procesos_ready);
+        }
+        else{
+            meter_en_ready(pcb, logger);
+        }
         break;
     case OP_SLEEP:
     case OP_STDIN:
@@ -754,8 +791,7 @@ void meter_en_ready(t_pcb* pcb, t_log* logger){
 
             if(pcb_peor_prioridad != NULL && socket_elegido_para_desalojar != -1){
                 log_info(logger, "## (%d) Prioridad: %d - Desalojado por cola más prioritaria por el proceso %d con prioridad %d", pcb_peor_prioridad->pid, pcb_peor_prioridad->prioridad_actual, pcb->pid, pcb->prioridad_actual);
-                op_code interrupcion = OP_INTERRUPT;
-                send(socket_elegido_para_desalojar, &interrupcion, sizeof(op_code), 0);
+                disparar_interrupcion(socket_elegido_para_desalojar, pcb_peor_prioridad, logger);
             }
         }
     }
@@ -808,4 +844,26 @@ void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger){
     sem_post(&sem_procesos_exit);
     return;
 
+}
+
+void disparar_interrupcion(int socket_cpu, t_pcb* pcb_victima, t_log* logger){
+
+    pthread_mutex_lock(&pcb_victima->mutex_interrupcion);
+
+    if(pcb_victima->interrupcion_enviada){
+        log_warning(logger, "DEBUG - Se intentó mandar doble interrupcion al pid %d", pcb_victima->pid);
+        pthread_mutex_unlock(&pcb_victima->mutex_interrupcion);
+        return;
+    }
+    if(pcb_victima->en_syscall_memoria){
+        pcb_victima->interrupcion_pendiente = true;
+        log_info(logger, "## (%d) no se puede interrumpir por tener syscall de memoria - interrupcion pendiente", pcb_victima->pid);
+    }
+    else{
+        op_code interrupcion = OP_INTERRUPT;
+        send(socket_cpu, &interrupcion, sizeof(op_code), 0);
+        pcb_victima->interrupcion_enviada = true;
+    }
+    pthread_mutex_unlock(&pcb_victima->mutex_interrupcion);
+    return;
 }
