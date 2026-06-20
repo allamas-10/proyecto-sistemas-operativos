@@ -24,4 +24,10 @@ void km_memoria_fisica_liberar(uint32_t base, uint32_t tam, t_log *logger);
 
 uint32_t km_memoria_fisica_total_libre(void);
 
+/** Mayor hueco libre contiguo disponible. */
+uint32_t km_memoria_fisica_mayor_hueco_libre(void);
+
+/** Deja un único hueco libre al final tras compactar. */
+void km_memoria_fisica_reconstruir_huecos(uint32_t fin_ocupado, uint32_t total_mem, t_log *logger);
+
 #endif

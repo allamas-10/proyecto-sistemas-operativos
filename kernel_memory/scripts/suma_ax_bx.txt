@@ -1,3 +1,0 @@
-SET AX 6
-SET BX 5
-SUM AX BX

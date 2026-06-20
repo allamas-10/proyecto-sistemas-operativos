@@ -179,3 +179,42 @@ uint32_t km_memoria_fisica_total_libre(void) {
     pthread_mutex_unlock(&g_mtx);
     return total;
 }
+
+uint32_t km_memoria_fisica_mayor_hueco_libre(void) {
+    km_memoria_fisica_init();
+
+    pthread_mutex_lock(&g_mtx);
+    uint32_t mayor = 0;
+    for (int i = 0; i < list_size(g_huecos); i++) {
+        t_hueco *h = list_get(g_huecos, i);
+        if (h->libre && h->tam > mayor) {
+            mayor = h->tam;
+        }
+    }
+    pthread_mutex_unlock(&g_mtx);
+    return mayor;
+}
+
+void km_memoria_fisica_reconstruir_huecos(uint32_t fin_ocupado, uint32_t total_mem, t_log *logger) {
+    km_memoria_fisica_init();
+
+    pthread_mutex_lock(&g_mtx);
+    while (!list_is_empty(g_huecos)) {
+        t_hueco *h = list_remove(g_huecos, 0);
+        free(h);
+    }
+
+    if (fin_ocupado < total_mem) {
+        t_hueco *libre = malloc(sizeof(t_hueco));
+        if (libre != NULL) {
+            libre->base = fin_ocupado;
+            libre->tam = total_mem - fin_ocupado;
+            libre->libre = true;
+            list_add(g_huecos, libre);
+        }
+    }
+    pthread_mutex_unlock(&g_mtx);
+
+    log_info(logger, "## Memoria física reconstruida: ocupado=[0..%u) libre=[%u..%u)",
+             fin_ocupado, fin_ocupado, total_mem);
+}
