@@ -49,5 +49,4 @@ int cpu_ms_escribir(const char *ip, const char *port, uint32_t offset,
 t_tramo_ms* cpu_traducir_dir_multi(int fd_km, uint32_t pid, uint32_t dir_logica,
                                     uint32_t tam, uint32_t *out_cant);
             
-
 #endif
