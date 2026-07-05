@@ -70,7 +70,7 @@ void atender_cliente(void* args){
         pthread_mutex_unlock(&mutex_lista_cpus);
         sem_post(&sem_cpus_libres);
 
-        gestionar_cpu(socket_cliente, cpu_id, socket_memory, logger, config, cod_op);
+        gestionar_cpu(nueva_cpu, socket_memory, logger, config, cod_op);
         break;
     case OP_IO:
 
@@ -87,39 +87,41 @@ void atender_cliente(void* args){
     return;
 }
 
-void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_config* config, op_code cod_op){
+void gestionar_cpu(t_cpu* cpu, int socket_memory, t_log* logger, t_config* config, op_code cod_op){
 
     while(1){
         
-        if(recv(socket, &cod_op, sizeof(cod_op), MSG_WAITALL) <= 0){
-            log_warning(logger, "CPU %d desconectada\n", cpu_id);
+        if(recv(cpu->socket, &cod_op, sizeof(cod_op), MSG_WAITALL) <= 0){
+            log_warning(logger, "CPU %d desconectada\n", cpu->id);
 
             pthread_mutex_lock(&mutex_lista_cpus);
 
-            bool _es_la_misma_cpu(void* p){ return ((t_cpu*)p)->id == cpu_id;}
+            bool _es_la_misma_cpu(void* p){ return ((t_cpu*)p)->id == cpu->id;}
             void* cpu_encontrada = list_remove_by_condition(lista_cpus, _es_la_misma_cpu);
 
             if(cpu_encontrada != NULL){
                 //Si se encontraba en la lista entonces le restamos un valor al semaforo
+                close(((t_cpu*)cpu_encontrada)->socket);
                 free(cpu_encontrada);
                 sem_wait(&sem_cpus_libres);
             }
+            else{
+                close(cpu->socket);
+            }
 
         pthread_mutex_unlock(&mutex_lista_cpus);
-
-        close(socket);
         return;
         }
 
         uint32_t size;
 
-        recv(socket, &size, sizeof(uint32_t), MSG_WAITALL);
+        recv(cpu->socket, &size, sizeof(uint32_t), MSG_WAITALL);
         t_buffer* buffer = buffer_create(size);
-        recv(socket, buffer->stream, size, MSG_WAITALL);
+        recv(cpu->socket, buffer->stream, size, MSG_WAITALL);
 
         uint32_t pid = buffer_read_uint32(buffer);
 
-        t_pcb* pcb_actual = obtener_pcb_ejecucion(socket);
+        t_pcb* pcb_actual = obtener_pcb_ejecucion(cpu->socket);
 
         if(pcb_actual == NULL){
             log_error(logger, "Error: La CPU devolvió un pid pero no lo teníamos registrado en EXEC");
@@ -128,11 +130,13 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         }
         else if(pcb_actual->pid != pid){
             log_error(logger, "Desincronización: Esperábamos PID %d pero la CPU devolvió %d", pcb_actual->pid, pid);
+            buffer_destroy(buffer);
+            continue;
         }
 
         if(cod_op != OP_MEM_ALLOC && cod_op != OP_MEM_FREE){
 
-            borrar_ejecucion(socket, pcb_actual->pid);
+            borrar_ejecucion(cpu->socket, pcb_actual->pid);
         } 
 
         switch (cod_op)
@@ -196,7 +200,7 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
             pcb_actual->en_syscall_memoria = false;
 
             if(pcb_actual->estado == EXIT){
-                borrar_ejecucion(socket, pcb_actual->pid);
+                borrar_ejecucion(cpu->socket, pcb_actual->pid);
             }
             else{
                 
@@ -205,11 +209,11 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
                 pthread_mutex_unlock(&pcb_actual->mutex_interrupcion);
                 t_buffer* buffer_proceso = buffer_create(sizeof(uint32_t));
                 buffer_add_uint32(buffer_proceso, pcb_actual->pid);
-                enviar_paquete(socket, OP_PROCESO, buffer_proceso);
+                enviar_paquete(cpu->socket, OP_PROCESO, buffer_proceso);
                 buffer_destroy(buffer_proceso);
 
                 if(pcb_actual->interrupcion_pendiente){
-                    disparar_interrupcion(socket, pcb_actual, logger);
+                    disparar_interrupcion(cpu->socket, pcb_actual, logger);
                     pcb_actual->interrupcion_pendiente = false;
                 }
             }
@@ -232,15 +236,21 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
 
             t_buffer* buffer_proceso = buffer_create(sizeof(uint32_t));
             buffer_add_uint32(buffer_proceso, pcb_actual->pid);
-            enviar_paquete(socket, OP_PROCESO, buffer_proceso);
+            enviar_paquete(cpu->socket, OP_PROCESO, buffer_proceso);
             buffer_destroy(buffer_proceso);
             log_info(logger, "## (%d) Solicitó syscall de memoria (op=%d)", pcb_actual->pid, (int)cod_op);
 
             if(pcb_actual->interrupcion_pendiente){
-                disparar_interrupcion(socket, pcb_actual, logger);
+                disparar_interrupcion(cpu->socket, pcb_actual, logger);
                 pcb_actual->interrupcion_pendiente = false;
             }
 
+            break;
+        }
+        case OP_PROCESO_SEG_FAULT:
+        {
+            finalizar_proceso(pcb_actual, "SEG_FAULT", logger);
+            buffer_destroy(buffer);
             break;
         }
         default:
@@ -251,12 +261,8 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
         
         if(cod_op != OP_MEM_ALLOC && cod_op != OP_MEM_FREE){
 
-            t_cpu* cpu_liberada = malloc(sizeof(t_cpu));
-            cpu_liberada->id = cpu_id;
-            cpu_liberada->socket = socket;
-
             pthread_mutex_lock(&mutex_lista_cpus);
-            list_add(lista_cpus, cpu_liberada);
+            list_add(lista_cpus, cpu);
             pthread_mutex_unlock(&mutex_lista_cpus);
 
             sem_post(&sem_cpus_libres);

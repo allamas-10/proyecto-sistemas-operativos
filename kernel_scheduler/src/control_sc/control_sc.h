@@ -3,16 +3,12 @@
 #define CONTROL_SC_H_
 
 #include <utils/protocolos.h>
-#include <utils/hello.h>
 #include <comunicacion_memoria/comunicacion_memoria.h>
 #include <commons/config.h>
-#include <commons/log.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
-#include <semaphore.h>
-#include <pthread.h>
 #include <commons/string.h>
+#include "estructuras.h"
 
 extern t_list* cola_NEW;
 extern t_list* cola_READY;
@@ -43,31 +39,9 @@ extern char* algoritmo_global;
 extern int tiempo_para_suspender;
 extern bool compactacion_en_curso;
 
-typedef enum { NEW, READY, EXEC, BLOCK, EXIT, SUSP_READY, SUSP_BLOCK } t_estado;
-
-typedef struct{
-    uint32_t pid;
-    bool en_syscall_memoria;
-    bool interrupcion_pendiente;
-    bool interrupcion_enviada;
-    uint32_t id_bloqueo_actual;
-    time_t tiempo_en_susp_ready;
-    t_estado estado;
-    uint32_t prioridad_original;
-    uint32_t prioridad_actual;
-    sem_t sem_espera_memoria;
-    pthread_mutex_t mutex_interrupcion;
-    bool entra_en_memoria;
-} t_pcb;
 
 extern t_pcb* pcb_en_exe;
 extern pthread_mutex_t mutex_EXEC;
-typedef struct{
-    t_pcb* pcb;
-    uint32_t id_bloqueo;
-    int socket_memory;
-    t_log* logger;
-} t_args_suspension;
 
 typedef struct{
     uint32_t id;
@@ -89,6 +63,7 @@ typedef struct{
     uint32_t pid_a_monitorear;
     int valor_quantum;
     t_log* log_sc;
+    uint32_t id_rafaga;
 } t_args_quantum;
 typedef struct{
     int socket_cpu;
@@ -140,7 +115,7 @@ void* hilo_finalizador(void* args);
 
 t_pcb* planificar_segun_algoritmo(char* algoritmo);
 t_cpu* obtener_cpu_libre();
-void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc);
+void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc, uint32_t id_rafaga);
 void registrar_ejecucion(t_cpu* cpu, t_pcb* pcb);
 void borrar_ejecucion(int socket, uint32_t pid);
 t_pcb* obtener_pcb_ejecucion(int socket);
@@ -161,6 +136,9 @@ void disparar_interrupcion(int socket_cpu, t_pcb* pcb_victima, t_log* logger);
 bool ordenar_suspendidos_por_prioridad_y_tiempo(void* a, void* b);
 void intentar_des_suspender_procesos(int socket_memory, t_log* logger);
 void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger);
+void purgar_proceso_de_mutex(t_pcb* pcb_a_morir, t_log* logger);
+void purgar_proceso_de_io(t_pcb* pcb_a_morir, t_log* logger);
+void purgar_proceso_de_colas_estaticas(t_pcb* pcb_a_morir, t_log* logger);
 
 
 #endif

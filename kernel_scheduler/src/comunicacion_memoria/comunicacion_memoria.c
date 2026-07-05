@@ -213,21 +213,21 @@ void* hilo_escucha_memoria(void* args){
             uint32_t entra_sin_compactar = buffer_read_uint32(buffer_resp);
             buffer_destroy(buffer_resp);
 
-            t_pcb* pcb_esperando = NULL;
+            t_pcb* pcb_esperando_susp = NULL;
             pthread_mutex_lock(&mutex_lista_susp_ready);
             for(int i = 0; i < list_size(lista_susp_ready); i++){
 
                 t_pcb* p = list_get(lista_susp_ready, i);
                 if(p->pid == pid_respuesta){
-                    pcb_esperando = p;
+                    pcb_esperando_susp = p;
                     break;
                 }
             }
             pthread_mutex_unlock(&mutex_lista_susp_ready);
 
-            if(pcb_esperando != NULL){
-                pcb_esperando->entra_en_memoria = (entra_sin_compactar == 1);
-                sem_post(&pcb_esperando->sem_espera_memoria);
+            if(pcb_esperando_susp != NULL){
+                pcb_esperando_susp->entra_en_memoria = (entra_sin_compactar == 1);
+                sem_post(&pcb_esperando_susp->sem_espera_memoria);
             }
             break;
 

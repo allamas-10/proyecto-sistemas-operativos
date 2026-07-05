@@ -105,8 +105,10 @@ t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
   pcb->prioridad_original = prioridad;
   pcb->prioridad_actual = prioridad;
   pcb->id_bloqueo_actual = 0;
-  pcb->entra_en_memoria = 
+  pcb->tiempo_en_susp_ready = 0;
+  pcb->entra_en_memoria = false;
   pcb->estado = NEW;
+  pcb->id_rafaga = 0;
   sem_init(&pcb->sem_espera_memoria, 0, 0);
   pthread_mutex_init(&pcb->mutex_interrupcion, NULL);
 
@@ -225,8 +227,14 @@ void* hilo_finalizador(void* args){
         pthread_mutex_lock(&mutex_socket_memoria);
         enviar_paquete(socket_memory, op, buffer);
         pthread_mutex_unlock(&mutex_socket_memoria);
-
         buffer_destroy(buffer);
+
+        purgar_proceso_de_mutex(pcb, logger);
+        purgar_proceso_de_io(pcb, logger);
+        purgar_proceso_de_colas_estaticas(pcb, logger);
+
+        sem_destroy(&pcb->sem_espera_memoria);
+        pthread_mutex_destroy(&pcb->mutex_interrupcion);
         free(pcb);
     }
     return NULL;
@@ -273,6 +281,7 @@ void* hilo_corto_plazo(void* args){
         t_pcb* pcb_a_ejecutar = planificar_segun_algoritmo(algoritmo_global);
 
         pcb_a_ejecutar->estado = EXEC;
+        pcb_a_ejecutar->id_rafaga++;
         pthread_mutex_lock(&pcb_a_ejecutar->mutex_interrupcion);
         pcb_a_ejecutar->interrupcion_enviada = false;
         pthread_mutex_unlock(&pcb_a_ejecutar->mutex_interrupcion);
@@ -302,7 +311,7 @@ void* hilo_corto_plazo(void* args){
         }
 
         if(necesita_quantum){
-            iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, valor_quantum, temp_args->log_sc);
+            iniciar_hilo_quantum(pcb_a_ejecutar, cpu_libre->socket, valor_quantum, temp_args->log_sc, pcb_a_ejecutar->id_rafaga);
         }
     }
 
@@ -347,7 +356,7 @@ void* hilo_timer_quantum(void* args){
 
     t_pcb* pcb_actual = obtener_pcb_ejecucion(socket_cpu);
 
-    if(existe_en_lista(socket_cpu, pid_objetivo)){
+    if(existe_en_lista(socket_cpu, pid_objetivo) && pcb_actual != NULL && pcb_actual->id_rafaga == temp_args->id_rafaga){
 
         log_info((t_log*)temp_args->log_sc, "## (%d) Desalojado por fin de quantum", pid_objetivo);
         disparar_interrupcion(socket_cpu, pcb_actual, (t_log*)temp_args->log_sc);
@@ -366,7 +375,7 @@ t_cpu* obtener_cpu_libre(){
     return (t_cpu*)p;
 }
 
-void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc){
+void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_log* log_sc, uint32_t id_rafaga){
     pthread_t thread_quantum;
 
     t_args_quantum* args = malloc(sizeof(t_args_quantum));
@@ -374,6 +383,7 @@ void iniciar_hilo_quantum(t_pcb* pcb, int socket_actual, int valor_quantum, t_lo
     args->pid_a_monitorear = pcb->pid;
     args->valor_quantum = valor_quantum;
     args->log_sc = log_sc;
+    args->id_rafaga = id_rafaga;
 
     pthread_create(&thread_quantum, NULL, hilo_timer_quantum, args);
     pthread_detach(thread_quantum);
@@ -990,5 +1000,118 @@ void intentar_des_suspender_procesos(int socket_memory, t_log* logger){
         }
     }
     list_destroy(copia_candidatos);
+    return;
+}
+
+void purgar_proceso_de_mutex(t_pcb* pcb_a_morir, t_log* logger){
+    pthread_mutex_lock(&mutex_lista_global_mutex);
+
+    for(int i = 0; i < list_size(lista_global_mutex); i++){
+        t_kernel_mutex* mutex = list_get(lista_global_mutex, i);
+
+        pthread_mutex_lock(&mutex->mutex_instancia);
+        if(mutex->tomado == 1 && mutex->duenio != NULL && mutex->duenio->pid == pcb_a_morir->pid){
+            log_warning(logger, "## Liberando mutex %s que está en uso por el proceso %d (finalizado)", mutex->nombre, pcb_a_morir->pid);
+
+            if(!list_is_empty(mutex->bloqueados)){
+                t_pcb* pcb_desbloqueado = list_remove(mutex->bloqueados, 0);
+                mutex->duenio = pcb_desbloqueado;
+
+                log_info(logger, "## (%d) Toma el Mutex %s", pcb_desbloqueado->pid, mutex->nombre);
+                pcb_desbloqueado->estado = READY;
+                meter_en_ready(pcb_desbloqueado, logger);
+            }
+            else{
+                mutex->tomado = 0;
+                mutex->duenio = NULL;
+            }
+        }
+        else{
+            for(int j = 0; j < list_size(mutex->bloqueados); j++){
+                t_pcb* pcb_desbloqueado = list_get(mutex->bloqueados, j);
+
+                if(pcb_desbloqueado->pid == pcb_a_morir->pid){
+                    list_remove(mutex->bloqueados, j);
+                    log_info(logger, "## Proceso %d removido de la cola de espera del Mutex %s por la finalización", pcb_a_morir->pid, mutex->nombre);
+                    break;
+                }
+            }
+        }
+        pthread_mutex_unlock(&mutex->mutex_instancia);
+    }
+    pthread_mutex_unlock(&mutex_lista_global_mutex);
+
+    return;
+}
+
+void purgar_proceso_de_io(t_pcb* pcb_a_morir, t_log* logger){
+    pthread_mutex_lock(&mutex_lista_interfaces);
+
+    for(int i = 0; i < list_size(lista_interfaces_conectadas); i++){
+        t_interfaz_io* interfaz = list_get(lista_interfaces_conectadas, i);
+
+        pthread_mutex_lock(&interfaz->mutex_cola);
+
+        for(int j = 0; j < list_size(interfaz->procesos_bloqueados); j++){
+            t_peticion_io* peticion = list_get(interfaz->procesos_bloqueados, j);
+            if(peticion->pcb->pid == pcb_a_morir->pid){
+                list_remove(interfaz->procesos_bloqueados, j);
+                log_info(logger, "## Proceso %d removido de la cola de espera de IO (Tipo %d) por finalizacion", pcb_a_morir->pid, interfaz->tipo);
+                free(peticion);
+                break;
+            }
+        }
+        pthread_mutex_unlock(&interfaz->mutex_cola);
+    }
+    pthread_mutex_unlock(&mutex_lista_interfaces);
+    return;
+}
+
+void purgar_proceso_de_colas_estaticas(t_pcb* pcb_a_morir, t_log* logger){
+    pthread_mutex_lock(&mutex_lista_susp_ready);
+    for(int i = 0; i < list_size(lista_susp_ready); i++){
+        t_pcb* pcb = list_get(lista_susp_ready, i);
+        if(pcb->pid == pcb_a_morir->pid){
+            list_remove(lista_susp_ready, i);
+            log_info(logger, "## Proceso %d removido de SUSP_READY por finalización", pcb_a_morir->pid);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex_lista_susp_ready);
+
+    if(strcmp(algoritmo_global, "CMN") == 0){
+        int nivel = pcb_a_morir->prioridad_actual;
+
+        if(nivel >= 0 && nivel < list_size(lista_colas_multinivel)){
+            t_cola_ready* cola_actual = list_get(lista_colas_multinivel, nivel);
+
+            pthread_mutex_lock(&cola_actual->mutex_cola);
+
+            for(int j = 0; j < list_size(cola_actual->procesos); j++){
+                t_pcb* pcb = list_get(cola_actual->procesos, j);
+
+                if(pcb->pid == pcb_a_morir->pid){
+                    list_remove(cola_actual->procesos, j);
+                    log_info(logger, "## Proceso %d removido de la cola ready (Nivel %d) por finalización", pcb_a_morir->pid, nivel);
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&cola_actual->mutex_cola);
+        }
+    }
+    else{
+        pthread_mutex_lock(&mutex_READY);
+
+        for(int i = 0; i < list_size(cola_READY); i++){
+            t_pcb* pcb = list_get(cola_READY, i);
+
+            if(pcb->pid == pcb_a_morir->pid){
+                list_remove(cola_READY, i);
+                log_info(logger, "## Proceso %d removido de la cola READY simple por finalización", pcb_a_morir->pid);
+                break;
+            }
+        }
+        pthread_mutex_unlock(&mutex_READY);
+    }
     return;
 }
