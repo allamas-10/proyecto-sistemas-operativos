@@ -1,5 +1,5 @@
 #include "comunicacion_memoria.h"
-#include <control_sc/control_sc.h>
+#include "control_sc/control_sc.h"
 
 void notificar_creacion_a_memoria(int socket, uint32_t pid, char* path){
     op_code cod_op = OP_CREAR_CONTEXTO_PROCESO;
@@ -9,7 +9,9 @@ void notificar_creacion_a_memoria(int socket, uint32_t pid, char* path){
     buffer_add_uint32(buffer, pid);
     buffer_add_string(buffer, path_len, path);
 
+    pthread_mutex_lock(&mutex_socket_memoria);
     enviar_paquete(socket, cod_op, buffer);
+    pthread_mutex_unlock(&mutex_socket_memoria);
     buffer_destroy(buffer);
     return;
 }
@@ -47,6 +49,7 @@ void* hilo_escucha_memoria(void* args){
             buffer_destroy(buffer);
 
             log_info(logger, "Memoria disponible: %d", (int32_t) tam_memoria);
+            intentar_des_suspender_procesos(fd_memory, logger);
             break;
 
         case OP_NOTIF_CONTEXTO_CREADO:
@@ -165,25 +168,29 @@ void* hilo_escucha_memoria(void* args){
             for(int i = 0; i < cpus_reales_a_desalojar; i++){
                 sem_wait(&sem_cpus_desalojadas);
             }
-
+    
             op_code orden_compactar = OP_INICIAR_COMPACTACION;
+            pthread_mutex_lock(&mutex_socket_memoria);
             send(fd_memory, &orden_compactar, sizeof(op_code), 0);
+            pthread_mutex_unlock(&mutex_socket_memoria);
             break;
         
         case OP_COMPACTACION_FINALIZADA:
             log_info(logger, "## Fin de compactación");
             compactacion_en_curso = false;
+            intentar_des_suspender_procesos(fd_memory, logger);
             break;
         
         case OP_OK_MEM_ALLOC:
         case OP_OK_MEM_FREE:
+        {
             recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
             t_buffer* buffer_ok_mem = buffer_create(size);
             recv(fd_memory, buffer_ok_mem->stream, size, MSG_WAITALL);
 
             uint32_t pid_despierto = buffer_read_uint32(buffer_ok_mem);
             buffer_destroy(buffer_ok_mem);
-        
+
             t_pcb* pcb_esperando = NULL;
             pthread_mutex_lock(&mutex_ejecuciones);
             for(int i = 0; i < list_size(lista_ejecuciones); i++){
@@ -201,6 +208,36 @@ void* hilo_escucha_memoria(void* args){
             else{
                 log_error(logger, "Llegó respuesta de memoria para pid %d pero no está en ejecución", pid_despierto);
             }
+            break;
+        }
+        case OP_RESPUESTA_CHECK_ESPACIO:
+        {
+            recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
+            t_buffer* buffer_resp = buffer_create(size);
+            recv(fd_memory, buffer_resp->stream, size, MSG_WAITALL);
+
+            uint32_t pid_respuesta = buffer_read_uint32(buffer_resp);
+            uint32_t entra_sin_compactar = buffer_read_uint32(buffer_resp);
+            buffer_destroy(buffer_resp);
+
+            t_pcb* pcb_esperando = NULL;
+            pthread_mutex_lock(&mutex_lista_susp_ready);
+            for(int i = 0; i < list_size(lista_susp_ready); i++){
+
+                t_pcb* p = list_get(lista_susp_ready, i);
+                if(p->pid == pid_respuesta){
+                    pcb_esperando = p;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&mutex_lista_susp_ready);
+
+            if(pcb_esperando != NULL){
+                pcb_esperando->entra_en_memoria = (entra_sin_compactar == 1);
+                sem_post(&pcb_esperando->sem_espera_memoria);
+            }
+            break;
+        }
 
         default:
             log_warning(logger, "Mensaje desconocido de memoria\n");
@@ -217,7 +254,9 @@ void pedir_lectura_a_memoria(int socket_memory, uint32_t pid, uint32_t dir, uint
     buffer_add_uint32(buffer, dir);
     buffer_add_uint32(buffer, tam);
     
+    pthread_mutex_lock(&mutex_socket_memoria);
     enviar_paquete(socket_memory, OP_LEER_MEMORIA, buffer);
+    pthread_mutex_unlock(&mutex_socket_memoria);
     buffer_destroy(buffer);
 }
 
@@ -230,7 +269,9 @@ void solicitar_escritura_a_memoria(int socket_memory, uint32_t pid, uint32_t dir
 
     buffer_add(buffer, texto_a_escribir, tam);
 
+    pthread_mutex_lock(&mutex_socket_memoria);
     enviar_paquete(socket_memory, OP_ESCRIBIR_MEMORIA, buffer);
+    pthread_mutex_unlock(&mutex_socket_memoria);
     buffer_destroy(buffer);
 }
 
@@ -239,9 +280,25 @@ void reenviar_paquete_a_memoria(int socket_memory, op_code op, uint32_t pid, uin
     t_buffer* buffer_memoria = buffer_create(sizeof(uint32_t) * 3);
     buffer_add_uint32(buffer_memoria, pid);
     buffer_add_uint32(buffer_memoria, id_segmento);
+
+    pthread_mutex_lock(&mutex_socket_memoria);
     enviar_paquete(socket_memory, op, buffer_memoria);
+    pthread_mutex_unlock(&mutex_socket_memoria);
     buffer_destroy(buffer_memoria);
 
-    enviar_paquete(socket_memory, op, buffer_memoria);
     return;
+}
+
+bool consultar_espacio_a_memoria(int socket_memory, t_pcb* pcb){
+    t_buffer* buffer = buffer_create(sizeof(uint32_t));
+    buffer_add_uint32(buffer, pcb->pid);
+
+    pthread_mutex_lock(&mutex_socket_memoria);
+    enviar_paquete(socket_memory, OP_CHECK_ESPACIO_DES_SUSPENSION, buffer);
+    pthread_mutex_unlock(&mutex_socket_memoria);
+    buffer_destroy(buffer);
+
+    sem_wait(&pcb->sem_espera_memoria);
+
+    return pcb->entra_en_memoria;
 }

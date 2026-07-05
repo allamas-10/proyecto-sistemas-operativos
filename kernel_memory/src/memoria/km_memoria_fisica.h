@@ -2,6 +2,7 @@
 #define KM_MEMORIA_FISICA_H_
 
 #include <commons/log.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 void km_memoria_fisica_init(void);
@@ -26,6 +27,13 @@ uint32_t km_memoria_fisica_total_libre(void);
 
 /** Mayor hueco libre contiguo disponible. */
 uint32_t km_memoria_fisica_mayor_hueco_libre(void);
+
+/**
+ * Simula reservar cada tamaño en orden (sin modificar el estado real).
+ * Retorna true si todos los segmentos caben con la estrategia indicada.
+ */
+bool km_memoria_fisica_caben_asignaciones(const uint32_t *tams, uint32_t cant,
+                                          const char *estrategia);
 
 /** Deja un único hueco libre al final tras compactar. */
 void km_memoria_fisica_reconstruir_huecos(uint32_t fin_ocupado, uint32_t total_mem, t_log *logger);

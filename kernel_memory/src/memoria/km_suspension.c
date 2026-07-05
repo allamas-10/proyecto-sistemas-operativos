@@ -177,3 +177,34 @@ int km_proceso_desuspender(uint32_t pid, configKernelMemory *cfg, t_log *logger)
     log_info(logger, "## PID: %u - Proceso des-suspendido (segmentos en memoria principal)", pid);
     return 0;
 }
+
+bool km_proceso_puede_desuspender_sin_compactar(uint32_t pid, configKernelMemory *cfg,
+                                                t_log *logger) {
+    if (!km_swap_disponible()) {
+        log_error(logger, "CHECK_ESPACIO: SWAP no disponible (pid=%u)", pid);
+        return false;
+    }
+
+    t_lista_seg lista = {0};
+    km_segmentos_por_cada(pid, recolectar_segmentos_swap, &lista);
+
+    if (lista.cant == 0) {
+        free(lista.segmentos);
+        return true;
+    }
+
+    uint32_t *tams = malloc(lista.cant * sizeof(uint32_t));
+    if (tams == NULL) {
+        free(lista.segmentos);
+        return false;
+    }
+
+    for (uint32_t i = 0; i < lista.cant; i++) {
+        tams[i] = lista.segmentos[i].limite;
+    }
+
+    bool cabe = km_memoria_fisica_caben_asignaciones(tams, lista.cant, cfg->allocationStrategy);
+    free(tams);
+    free(lista.segmentos);
+    return cabe;
+}

@@ -30,6 +30,7 @@ int main(int argc, char* argv[]) {
 
     char* ip_kernelmemory = config_get_string_value(config_sc, "IP_KERNELMEMORY");
     char* port_kernelmemory = config_get_string_value(config_sc, "PORT_KERNELMEMORY");
+    tiempo_para_suspender = config_get_int_value(config_sc, "SUSPENSION_TIMEOUT");
 
     if(strcmp(ip_kernelmemory, "") == 0 || strcmp(port_kernelmemory, "") == 0){
         fprintf(stderr, "No se ha encontrado el valor de IP_KERNELMEMORY o PORT_KERNELMEMORY\n");

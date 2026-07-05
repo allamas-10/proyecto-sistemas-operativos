@@ -21,6 +21,7 @@ extern t_list* lista_cpus;
 extern t_list* lista_ejecuciones;
 extern t_list* lista_interfaces_conectadas;
 extern t_list* lista_global_mutex;
+extern t_list* lista_susp_ready;
 
 extern pthread_mutex_t mutex_NEW;
 extern pthread_mutex_t mutex_READY;
@@ -29,6 +30,8 @@ extern pthread_mutex_t mutex_lista_cpus;
 extern pthread_mutex_t mutex_ejecuciones;
 extern pthread_mutex_t mutex_lista_interfaces;
 extern pthread_mutex_t mutex_lista_global_mutex;
+extern pthread_mutex_t mutex_socket_memoria;
+extern pthread_mutex_t mutex_lista_susp_ready;
 
 extern sem_t sem_procesos_new;
 extern sem_t sem_procesos_ready;
@@ -37,8 +40,8 @@ extern sem_t sem_procesos_exit;
 extern sem_t sem_cpus_desalojadas;
 
 extern char* algoritmo_global;
+extern int tiempo_para_suspender;
 extern bool compactacion_en_curso;
-
 
 typedef enum { NEW, READY, EXEC, BLOCK, EXIT, SUSP_READY, SUSP_BLOCK } t_estado;
 
@@ -47,15 +50,26 @@ typedef struct{
     bool en_syscall_memoria;
     bool interrupcion_pendiente;
     bool interrupcion_enviada;
+    uint32_t id_bloqueo_actual;
+    time_t tiempo_en_susp_ready;
     t_estado estado;
     uint32_t prioridad_original;
     uint32_t prioridad_actual;
     sem_t sem_espera_memoria;
     pthread_mutex_t mutex_interrupcion;
+    bool entra_en_memoria;
 } t_pcb;
+
+bool consultar_espacio_a_memoria(int socket_memory, t_pcb* pcb);
 
 extern t_pcb* pcb_en_exe;
 extern pthread_mutex_t mutex_EXEC;
+typedef struct{
+    t_pcb* pcb;
+    uint32_t id_bloqueo;
+    int socket_memory;
+    t_log* logger;
+} t_args_suspension;
 
 typedef struct{
     uint32_t id;
@@ -123,6 +137,7 @@ typedef struct {
 
 void* hilo_largo_plazo(void* args);
 void* hilo_corto_plazo(void* args);
+void* hilo_cronometro_suspension(void* args);
 void* hilo_finalizador(void* args);
 
 t_pcb* planificar_segun_algoritmo(char* algoritmo);
@@ -137,13 +152,16 @@ void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uin
 t_interfaz_io* buscar_interfaz_por_tipo(io_tipo tipo_buscado);
 void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* peticion, int socket_memory);
 
-void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log* logger);
+void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, int socket_memory, t_log* logger);
 char* estado_a_string(t_estado estado);
 t_kernel_mutex* buscar_mutex_por_nombre(char* nombre_buscado);
 
 void meter_en_ready(t_pcb* pcb, t_log* logger);
+void despertar_proceso(t_pcb* pcb, t_log* logger);
 void actualizar_en_colas_ready(t_pcb* pcb);
 void disparar_interrupcion(int socket_cpu, t_pcb* pcb_victima, t_log* logger);
+bool ordenar_suspendidos_por_prioridad_y_tiempo(void* a, void* b);
+void intentar_des_suspender_procesos(int socket_memory, t_log* logger);
 void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger);
 
 

@@ -218,3 +218,88 @@ void km_memoria_fisica_reconstruir_huecos(uint32_t fin_ocupado, uint32_t total_m
     log_info(logger, "## Memoria física reconstruida: ocupado=[0..%u) libre=[%u..%u)",
              fin_ocupado, fin_ocupado, total_mem);
 }
+
+static t_hueco *elegir_hueco_simulado(t_list *huecos, uint32_t tam, const char *estrategia) {
+    t_hueco *elegido = NULL;
+    bool worst = estrategia != NULL && strcmp(estrategia, "WORST") == 0;
+
+    for (int i = 0; i < list_size(huecos); i++) {
+        t_hueco *h = list_get(huecos, i);
+        if (!h->libre || h->tam < tam) {
+            continue;
+        }
+        if (elegido == NULL) {
+            elegido = h;
+            continue;
+        }
+        if (worst) {
+            if (h->tam > elegido->tam) {
+                elegido = h;
+            }
+        } else if (h->tam < elegido->tam) {
+            elegido = h;
+        }
+    }
+    return elegido;
+}
+
+static bool simular_asignacion(t_list *huecos, uint32_t tam, const char *estrategia) {
+    t_hueco *hueco = elegir_hueco_simulado(huecos, tam, estrategia);
+    if (hueco == NULL) {
+        return false;
+    }
+
+    if (hueco->tam == tam) {
+        hueco->libre = false;
+    } else {
+        hueco->base += tam;
+        hueco->tam -= tam;
+    }
+    return true;
+}
+
+static t_list *copiar_huecos_libres(void) {
+    t_list *copia = list_create();
+    for (int i = 0; i < list_size(g_huecos); i++) {
+        t_hueco *orig = list_get(g_huecos, i);
+        if (!orig->libre) {
+            continue;
+        }
+        t_hueco *h = malloc(sizeof(t_hueco));
+        if (h == NULL) {
+            list_destroy_and_destroy_elements(copia, free);
+            return NULL;
+        }
+        *h = *orig;
+        list_add(copia, h);
+    }
+    return copia;
+}
+
+bool km_memoria_fisica_caben_asignaciones(const uint32_t *tams, uint32_t cant,
+                                          const char *estrategia) {
+    if (tams == NULL || cant == 0) {
+        return true;
+    }
+
+    km_memoria_fisica_init();
+
+    pthread_mutex_lock(&g_mtx);
+    t_list *huecos = copiar_huecos_libres();
+    pthread_mutex_unlock(&g_mtx);
+
+    if (huecos == NULL) {
+        return false;
+    }
+
+    bool caben = true;
+    for (uint32_t i = 0; i < cant; i++) {
+        if (!simular_asignacion(huecos, tams[i], estrategia)) {
+            caben = false;
+            break;
+        }
+    }
+
+    list_destroy_and_destroy_elements(huecos, free);
+    return caben;
+}

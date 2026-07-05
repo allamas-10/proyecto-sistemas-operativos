@@ -10,6 +10,7 @@ typedef struct{
     int socket;
 } kernel_memory_args;
 
+
 void notificar_creacion_a_memoria(int socket, uint32_t pid, char* path);
 void* hilo_escucha_memoria(void* args);
 
