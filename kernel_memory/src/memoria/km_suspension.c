@@ -4,7 +4,6 @@
 #include "km_segmentos.h"
 #include "km_sticks.h"
 #include "km_swap.h"
-#include "km_swap.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -180,17 +179,19 @@ int km_proceso_desuspender(uint32_t pid, configKernelMemory *cfg, t_log *logger)
 
 bool km_proceso_puede_desuspender_sin_compactar(uint32_t pid, configKernelMemory *cfg,
                                                 t_log *logger) {
-    if (!km_swap_disponible()) {
-        log_error(logger, "CHECK_ESPACIO: SWAP no disponible (pid=%u)", pid);
-        return false;
-    }
-
     t_lista_seg lista = {0};
     km_segmentos_por_cada(pid, recolectar_segmentos_swap, &lista);
 
     if (lista.cant == 0) {
         free(lista.segmentos);
+        log_info(logger, "## CHECK_ESPACIO pid=%u: sin segmentos en SWAP → entra", pid);
         return true;
+    }
+
+    if (!km_swap_disponible()) {
+        log_error(logger, "CHECK_ESPACIO: SWAP no disponible (pid=%u)", pid);
+        free(lista.segmentos);
+        return false;
     }
 
     uint32_t *tams = malloc(lista.cant * sizeof(uint32_t));
@@ -199,11 +200,18 @@ bool km_proceso_puede_desuspender_sin_compactar(uint32_t pid, configKernelMemory
         return false;
     }
 
+    uint32_t total = 0;
     for (uint32_t i = 0; i < lista.cant; i++) {
         tams[i] = lista.segmentos[i].limite;
+        total += lista.segmentos[i].limite;
     }
 
     bool cabe = km_memoria_fisica_caben_asignaciones(tams, lista.cant, cfg->allocationStrategy);
+
+    uint32_t cant_seg = lista.cant;
+    log_info(logger, "## CHECK_ESPACIO pid=%u: %u segmento(s), %u bytes → %s",
+             pid, cant_seg, total, cabe ? "ENTRA sin compactar" : "NO entra sin compactar");
+
     free(tams);
     free(lista.segmentos);
     return cabe;

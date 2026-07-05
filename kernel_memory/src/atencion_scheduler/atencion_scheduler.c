@@ -306,23 +306,30 @@ static bool atender_suspender(t_buffer *buffer, int fd, configKernelMemory *cfg,
     return true;
 }
 
+static void enviar_respuesta_check_espacio(int fd, uint32_t pid, bool cabe,
+                                           pthread_mutex_t *mtx_envio_sch) {
+    t_buffer *resp = buffer_create(sizeof(uint32_t) * 2);
+    buffer_add_uint32(resp, pid);
+    buffer_add_uint32(resp, cabe ? 1u : 0u);
+    enviar_respuesta_scheduler(fd, OP_RESPUESTA_CHECK_ESPACIO, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+}
+
 static bool atender_check_espacio_des_suspension(t_buffer *buffer, int fd, configKernelMemory *cfg,
                                                  t_log *logger, pthread_mutex_t *mtx_envio_sch) {
     uint32_t pid = 0;
     if (!leer_pid(buffer, &pid, logger, "CHECK_ESPACIO_DES_SUSPENSION")) {
         return false;
     }
+
+    bool cabe = false;
     if (km_obtener_proceso(pid) == NULL) {
         log_error(logger, "CHECK_ESPACIO_DES_SUSPENSION: proceso pid=%u inexistente", pid);
-        return false;
+    } else {
+        cabe = km_proceso_puede_desuspender_sin_compactar(pid, cfg, logger);
     }
 
-    bool cabe = km_proceso_puede_desuspender_sin_compactar(pid, cfg, logger);
-    t_buffer *resp = buffer_create(sizeof(uint32_t) * 2);
-    buffer_add_uint32(resp, pid);
-    buffer_add_uint32(resp, cabe ? 1u : 0u);
-    enviar_respuesta_scheduler(fd, OP_RESPUESTA_CHECK_ESPACIO, resp, mtx_envio_sch);
-    buffer_destroy(resp);
+    enviar_respuesta_check_espacio(fd, pid, cabe, mtx_envio_sch);
     return true;
 }
 
