@@ -2,6 +2,7 @@
 #define KM_SEGMENTOS_H_
 
 #include <commons/log.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 void km_segmentos_init(void);
@@ -67,5 +68,15 @@ void km_segmentos_por_cada_global(void (*fn)(const t_segmento_info_global *info,
 
 /** Actualiza la base física de un segmento (p. ej. tras compactación). */
 void km_segmentos_set_base(uint32_t pid, uint32_t id_segmento, uint32_t nueva_base, t_log *logger);
+
+/** Marca un segmento como residente en SWAP (libera su base física previa). */
+void km_segmentos_marcar_en_swap(uint32_t pid, uint32_t id_segmento,
+                                  uint32_t primer_bloque, uint32_t cant_bloques,
+                                  t_log *logger);
+
+bool km_segmentos_esta_en_swap(uint32_t pid, uint32_t id_segmento);
+
+int km_segmentos_obtener_swap(uint32_t pid, uint32_t id_segmento,
+                               uint32_t *out_primer, uint32_t *out_cant, uint32_t *out_limite);
 
 #endif

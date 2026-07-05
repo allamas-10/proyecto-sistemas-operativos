@@ -1,5 +1,7 @@
 #include "km_segmentos.h"
 
+#include "km_swap.h"
+
 #include <commons/collections/list.h>
 
 #include <pthread.h>
@@ -11,6 +13,8 @@ typedef struct {
     uint32_t id_segmento;
     uint32_t base_fisica;
     uint32_t limite;
+    uint32_t swap_primer_bloque;
+    uint32_t swap_cant_bloques;
 } t_segmento;
 
 static t_list *g_tabla = NULL;
@@ -47,6 +51,8 @@ uint32_t km_segmentos_crear(uint32_t pid, uint32_t id_segmento, uint32_t tam,
     seg->id_segmento = id_segmento;
     seg->base_fisica = base_fisica;
     seg->limite = tam;
+    seg->swap_primer_bloque = 0;
+    seg->swap_cant_bloques = 0;
 
     pthread_mutex_lock(&g_mtx);
     if (buscar_segmento_sin_lock(pid, id_segmento) != NULL) {
@@ -84,6 +90,13 @@ int km_segmentos_traducir(uint32_t pid, uint32_t dir_logica, uint32_t tam_acceso
         return -1;
     }
 
+    if (encontrado->base_fisica == KM_BASE_EN_SWAP) {
+        pthread_mutex_unlock(&g_mtx);
+        log_error(logger, "SEG_FAULT: pid=%u segmento %u en SWAP (proceso suspendido)",
+                  pid, id_seg);
+        return -1;
+    }
+
     if (offset + tam_acceso > encontrado->limite) {
         pthread_mutex_unlock(&g_mtx);
         log_error(logger,
@@ -107,7 +120,9 @@ int km_segmentos_liberar(uint32_t pid, uint32_t id_segmento, uint32_t *out_base_
     for (int i = 0; i < list_size(g_tabla); i++) {
         t_segmento *s = list_get(g_tabla, i);
         if (s->pid == pid && s->id_segmento == id_segmento) {
-            if (out_base_fisica != NULL) {
+            if (s->base_fisica == KM_BASE_EN_SWAP && s->swap_cant_bloques > 0) {
+                km_swap_liberar_bloques(s->swap_primer_bloque, s->swap_cant_bloques, logger);
+            } else if (out_base_fisica != NULL) {
                 *out_base_fisica = s->base_fisica;
             }
             if (out_tam != NULL) {
@@ -145,8 +160,10 @@ void km_segmentos_liberar_proceso_fisico(uint32_t pid, t_log *logger,
         if (s->pid != pid) {
             continue;
         }
-        if (cb != NULL) {
+        if (s->base_fisica != KM_BASE_EN_SWAP && cb != NULL) {
             cb(s->base_fisica, s->limite, ud);
+        } else if (s->base_fisica == KM_BASE_EN_SWAP && s->swap_cant_bloques > 0) {
+            km_swap_liberar_bloques(s->swap_primer_bloque, s->swap_cant_bloques, logger);
         }
         list_remove(g_tabla, i);
         free(s);
@@ -225,6 +242,55 @@ void km_segmentos_set_base(uint32_t pid, uint32_t id_segmento, uint32_t nueva_ba
         log_info(logger, "## Segmento reubicado: pid=%u id=%u base %u → %u",
                  pid, id_segmento, s->base_fisica, nueva_base);
         s->base_fisica = nueva_base;
+        s->swap_primer_bloque = 0;
+        s->swap_cant_bloques = 0;
     }
     pthread_mutex_unlock(&g_mtx);
+}
+
+void km_segmentos_marcar_en_swap(uint32_t pid, uint32_t id_segmento,
+                                  uint32_t primer_bloque, uint32_t cant_bloques,
+                                  t_log *logger) {
+    km_segmentos_init();
+    pthread_mutex_lock(&g_mtx);
+    t_segmento *s = buscar_segmento_sin_lock(pid, id_segmento);
+    if (s != NULL) {
+        s->base_fisica = KM_BASE_EN_SWAP;
+        s->swap_primer_bloque = primer_bloque;
+        s->swap_cant_bloques = cant_bloques;
+        log_info(logger, "## Segmento en SWAP: pid=%u id=%u bloques [%u..%u)",
+                 pid, id_segmento, primer_bloque, primer_bloque + cant_bloques);
+    }
+    pthread_mutex_unlock(&g_mtx);
+}
+
+bool km_segmentos_esta_en_swap(uint32_t pid, uint32_t id_segmento) {
+    km_segmentos_init();
+    pthread_mutex_lock(&g_mtx);
+    t_segmento *s = buscar_segmento_sin_lock(pid, id_segmento);
+    bool en_swap = s != NULL && s->base_fisica == KM_BASE_EN_SWAP;
+    pthread_mutex_unlock(&g_mtx);
+    return en_swap;
+}
+
+int km_segmentos_obtener_swap(uint32_t pid, uint32_t id_segmento,
+                               uint32_t *out_primer, uint32_t *out_cant, uint32_t *out_limite) {
+    km_segmentos_init();
+    pthread_mutex_lock(&g_mtx);
+    t_segmento *s = buscar_segmento_sin_lock(pid, id_segmento);
+    if (s == NULL || s->base_fisica != KM_BASE_EN_SWAP) {
+        pthread_mutex_unlock(&g_mtx);
+        return -1;
+    }
+    if (out_primer != NULL) {
+        *out_primer = s->swap_primer_bloque;
+    }
+    if (out_cant != NULL) {
+        *out_cant = s->swap_cant_bloques;
+    }
+    if (out_limite != NULL) {
+        *out_limite = s->limite;
+    }
+    pthread_mutex_unlock(&g_mtx);
+    return 0;
 }

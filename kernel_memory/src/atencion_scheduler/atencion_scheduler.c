@@ -5,8 +5,10 @@
 #include "memoria/km_memoria_fisica.h"
 #include "memoria/km_segmentos.h"
 #include "memoria/km_sticks.h"
+#include "memoria/km_suspension.h"
 
 #include <utils/protocolos.h>
+#include <utils/hello.h>
 
 #include <pthread.h>
 #include <stdint.h>
@@ -219,6 +221,11 @@ static bool atender_std_io(t_buffer *buffer, t_log *logger, const char *operacio
     return true;
 }
 
+static bool atender_suspender(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                              pthread_mutex_t *mtx_envio_sch);
+static bool atender_desuspender(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                                pthread_mutex_t *mtx_envio_sch);
+
 static bool atender_crear_contexto(t_buffer *buffer, configKernelMemory *cfg, t_log *logger,
                                    km_on_contexto_creado_fn on_contexto_creado,
                                    const char *operacion, bool con_prioridad) {
@@ -278,6 +285,48 @@ static void enviar_respuesta_scheduler(int fd, op_code op, t_buffer *resp,
     if (mtx_envio_sch != NULL) {
         pthread_mutex_unlock(mtx_envio_sch);
     }
+}
+
+static bool atender_suspender(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                              pthread_mutex_t *mtx_envio_sch) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "SUSPENDER")) {
+        return false;
+    }
+    if (km_obtener_proceso(pid) == NULL) {
+        log_error(logger, "SUSPENDER: proceso pid=%u inexistente", pid);
+        return false;
+    }
+    if (km_proceso_suspender(pid, cfg, logger) != 0) {
+        log_error(logger, "SUSPENDER: falló para pid=%u", pid);
+        return false;
+    }
+    t_buffer *resp = buffer_create(sizeof(uint32_t));
+    buffer_add_uint32(resp, pid);
+    enviar_respuesta_scheduler(fd, OP_OK_SUSPENSION, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+    return true;
+}
+
+static bool atender_desuspender(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                                pthread_mutex_t *mtx_envio_sch) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "DESUSPENDER")) {
+        return false;
+    }
+    if (km_obtener_proceso(pid) == NULL) {
+        log_error(logger, "DESUSPENDER: proceso pid=%u inexistente", pid);
+        return false;
+    }
+    if (km_proceso_desuspender(pid, cfg, logger) != 0) {
+        log_error(logger, "DESUSPENDER: falló para pid=%u", pid);
+        return false;
+    }
+    t_buffer *resp = buffer_create(sizeof(uint32_t));
+    buffer_add_uint32(resp, pid);
+    enviar_respuesta_scheduler(fd, OP_OK_DESUSPENSION, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+    return true;
 }
 
 static bool atender_leer_memoria(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
@@ -412,6 +461,10 @@ static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, int fd, c
                                       "CREAR_CONTEXTO_PROCESO", false);
     case OP_FINALIZACION_PROCESO:
         return atender_finalizacion(buffer, cfg, logger);
+    case OP_SUSPENDER_PROCESO:
+        return atender_suspender(buffer, fd, cfg, logger, mtx_envio_sch);
+    case OP_DESUSPENDER_PROCESO:
+        return atender_desuspender(buffer, fd, cfg, logger, mtx_envio_sch);
     default:
         log_warning(logger, "Operación desde Kernel Scheduler no soportada (op=%d)", (int)op);
         return false;

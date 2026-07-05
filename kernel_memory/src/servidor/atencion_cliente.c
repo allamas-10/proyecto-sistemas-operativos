@@ -6,6 +6,7 @@
 #include "memoria/km_memoria_fisica.h"
 #include "memoria/km_sticks.h"
 #include "memoria/km_segmentos.h"
+#include "memoria/km_swap.h"
 
 #include <utils/hello.h>
 #include <utils/protocolos.h>
@@ -259,12 +260,6 @@ static void drenar_socket_hasta_cierre(int fd) {
   }
 }
 
-static void bucle_hasta_cierre(int fd, t_log *logger, const char *rol) {
-  drenar_socket_hasta_cierre(fd);
-  log_info(logger, "%s desconectado (FD %d)", rol, fd);
-  close(fd);
-}
-
 static void atender_kernel_scheduler(int fd, t_log *logger,
                                      configKernelMemory *cfg) {
   registrar_scheduler_fd(fd, logger);
@@ -354,10 +349,23 @@ void km_procesar_conexion_cliente(int fd, t_log *logger,
     break;
   }
 
-  case OP_SWAP:
-    log_info(logger, "## SWAP conectado (FD %d)", fd);
-    bucle_hasta_cierre(fd, logger, "SWAP");
+  case OP_SWAP: {
+    uint32_t tam_swap = 0;
+    uint32_t tam_bloque = 0;
+    if (recv(fd, &tam_swap, sizeof(uint32_t), MSG_WAITALL) <= 0 ||
+        recv(fd, &tam_bloque, sizeof(uint32_t), MSG_WAITALL) <= 0) {
+      log_error(logger, "SWAP: no se pudo leer identidad (FD %d)", fd);
+      close(fd);
+      return;
+    }
+    if (km_swap_registrar(fd, tam_swap, tam_bloque, logger) != 0) {
+      log_error(logger, "SWAP: registro fallido (FD %d)", fd);
+      close(fd);
+      return;
+    }
+    log_info(logger, "## SWAP conectado (FD %d): %u bytes, bloque=%u", fd, tam_swap, tam_bloque);
     break;
+  }
 
   default:
     log_warning(

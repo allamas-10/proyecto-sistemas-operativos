@@ -213,12 +213,11 @@ void enviar_paquete(int socket_destino, op_code cod_op, t_buffer* buffer){
   memcpy(a_enviar + offset, &cod_op, sizeof(op_code));
   offset += sizeof(op_code);
 
+  memcpy(a_enviar + offset, &payload_size, sizeof(uint32_t));
+  offset += sizeof(uint32_t);
+
   if(payload_size > 0){
-
-    memcpy(a_enviar + offset, &(buffer->size), sizeof(uint32_t));
-    offset += sizeof(uint32_t);
     memcpy(a_enviar + offset, buffer->stream, payload_size);
-
   }
   
   send(socket_destino, a_enviar, total_size, 0);

@@ -70,7 +70,17 @@ typedef enum{
     OP_COMPACTACION_FINALIZADA,
     // kernel memory a sch para decirle que ya esta listo la operacion de alloc o free
     OP_OK_MEM_ALLOC,
-    OP_OK_MEM_FREE
+    OP_OK_MEM_FREE,
+    /** Kernel Memory ↔ SWAP: lectura/escritura de bloques. */
+    OP_SWAP_LEER_BLOQUE,
+    OP_SWAP_ESCRIBIR_BLOQUE,
+    OP_SWAP_OK,
+    OP_ERROR,
+    /** Kernel Scheduler → Kernel Memory: suspender / des-suspender proceso. */
+    OP_SUSPENDER_PROCESO,
+    OP_DESUSPENDER_PROCESO,
+    OP_OK_SUSPENSION,
+    OP_OK_DESUSPENSION
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */

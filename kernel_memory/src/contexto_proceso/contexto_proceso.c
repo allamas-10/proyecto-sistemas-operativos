@@ -2,6 +2,7 @@
 
 #include "memoria/km_memoria_fisica.h"
 #include "memoria/km_segmentos.h"
+#include "memoria/km_swap.h"
 
 #include <commons/collections/list.h>
 
@@ -30,6 +31,7 @@ void km_contexto_inicializar_almacen(void) {
     pthread_once(&g_once_procesos, km_procesos_asegurar_lista);
     km_segmentos_init();
     km_memoria_fisica_init();
+    km_swap_init();
 
     const char *cwd = getcwd(NULL, 0);
     if (cwd != NULL) {
