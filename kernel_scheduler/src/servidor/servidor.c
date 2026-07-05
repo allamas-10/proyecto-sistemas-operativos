@@ -155,7 +155,7 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
 
             char* nombre_recurso = buffer_read_string(buffer);
 
-            manejar_protocolo_mutex(pcb_actual, cod_op, nombre_recurso, logger);
+            manejar_protocolo_mutex(pcb_actual, cod_op, nombre_recurso, socket_memory, logger);
             free(nombre_recurso);
             buffer_destroy(buffer);
             break;
@@ -186,7 +186,9 @@ void gestionar_cpu(int socket, int cpu_id, int socket_memory, t_log* logger, t_c
             buffer_add_uint32(buffer_memoria, pcb_actual->pid);
             buffer_add_uint32(buffer_memoria, id_segmento);
             buffer_add_uint32(buffer_memoria, tam_segmento);
+            pthread_mutex_lock(&mutex_socket_memoria);
             enviar_paquete(socket_memory, OP_MEM_ALLOC, buffer_memoria);
+            pthread_mutex_unlock(&mutex_socket_memoria);
             buffer_destroy(buffer_memoria);
 
             sem_wait(&pcb_actual->sem_espera_memoria);
@@ -303,7 +305,7 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
 
             if(peticion_terminada != NULL){
                 log_info(logger, "## (%d) finalizó IO y pasa a READY", peticion_terminada->pcb->pid);
-                meter_en_ready(peticion_terminada->pcb, logger);
+                despertar_proceso(peticion_terminada->pcb, logger);
             }
             free(peticion_terminada);
             
@@ -329,7 +331,7 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
             sem_wait(&interfaz->sem_espera_memoria);
             log_info(logger, "## (%d) finalizó IO y pasa a READY", peticion_terminada->pcb->pid);
             
-            meter_en_ready(peticion_terminada->pcb, logger);
+            despertar_proceso(peticion_terminada->pcb, logger);
             free(texto_ingresado);
             free(peticion_terminada);
             buffer_destroy(buffer);

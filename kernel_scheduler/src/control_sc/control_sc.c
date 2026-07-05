@@ -7,6 +7,7 @@ t_list* lista_ejecuciones;
 t_list* lista_interfaces_conectadas;
 t_list* lista_global_mutex;
 t_list* lista_colas_multinivel;
+t_list* lista_susp_ready;
 
 pthread_mutex_t mutex_NEW;
 pthread_mutex_t mutex_READY;
@@ -15,7 +16,9 @@ pthread_mutex_t mutex_lista_cpus;
 pthread_mutex_t mutex_ejecuciones;
 pthread_mutex_t mutex_lista_interfaces;
 pthread_mutex_t mutex_lista_global_mutex;
+pthread_mutex_t mutex_socket_memoria;
 pthread_mutex_t mutex_pid;
+pthread_mutex_t mutex_lista_susp_ready;
 
 sem_t sem_procesos_new;
 sem_t sem_procesos_ready;
@@ -30,6 +33,7 @@ uint32_t pid_global = 1;
 char* algoritmo_global;
 char* desalojo_habilitado;
 bool compactacion_en_curso = false;
+int tiempo_para_suspender;
 
 bool iniciar_sc(char* ruta_config, t_config** config_sc, t_log** log_sc){
 
@@ -100,6 +104,8 @@ t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
   pcb->interrupcion_enviada = false;
   pcb->prioridad_original = prioridad;
   pcb->prioridad_actual = prioridad;
+  pcb->id_bloqueo_actual = 0;
+  pcb->entra_en_memoria = 
   pcb->estado = NEW;
   sem_init(&pcb->sem_espera_memoria, 0, 0);
   pthread_mutex_init(&pcb->mutex_interrupcion, NULL);
@@ -127,6 +133,7 @@ void iniciar_planificador(){
     lista_ejecuciones = list_create();
     lista_interfaces_conectadas = list_create();
     lista_global_mutex = list_create();
+    lista_susp_ready = list_create();
 
     //Se inician los mutex
     pthread_mutex_init(&mutex_NEW, NULL);
@@ -137,6 +144,8 @@ void iniciar_planificador(){
     pthread_mutex_init(&mutex_lista_interfaces, NULL);
     pthread_mutex_init(&mutex_lista_global_mutex, NULL);
     pthread_mutex_init(&mutex_pid, NULL);
+    pthread_mutex_init(&mutex_socket_memoria, NULL);
+    pthread_mutex_init(&mutex_lista_susp_ready, NULL);
 
     //Se inician los semaforos
     sem_init(&sem_procesos_new, 0, 0);
@@ -212,7 +221,10 @@ void* hilo_finalizador(void* args){
         if (logger != NULL) {
             log_info(logger, "## Enviando OP_FINALIZACION_PROCESO a Kernel Memory: pid=%u", pcb->pid);
         }
+
+        pthread_mutex_lock(&mutex_socket_memoria);
         enviar_paquete(socket_memory, op, buffer);
+        pthread_mutex_unlock(&mutex_socket_memoria);
 
         buffer_destroy(buffer);
         free(pcb);
@@ -473,6 +485,7 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
     case OP_STDOUT:
     {
         pcb->estado = BLOCK;
+        pcb->id_bloqueo_actual++;
 
         //Desarrollar la funcion
         log_info(logger, "## (%d) Pasa del estado EXEC a BLOCK (Pedido de IO)", pcb->pid);
@@ -533,6 +546,16 @@ void bloquear_proceso_en_interfaz(t_pcb* pcb, uint32_t tiempo, uint32_t tam, uin
     nueva_peticion->tam = tam;
     nueva_peticion->tiempo = tiempo;
     nueva_peticion->dir = dir;
+
+    t_args_suspension* args_susp = malloc(sizeof(t_args_suspension));
+    args_susp->pcb = pcb;
+    args_susp->id_bloqueo = pcb->id_bloqueo_actual;
+    args_susp->socket_memory = socket_memory;
+    args_susp->logger = logger;
+
+    pthread_t thread_susp;
+    pthread_create(&thread_susp, NULL, hilo_cronometro_suspension, args_susp);
+    pthread_detach(thread_susp);
 
     pthread_mutex_lock(&interfaz->mutex_cola);
     list_add(interfaz->procesos_bloqueados, nueva_peticion);
@@ -617,7 +640,7 @@ void enviar_peticion_a_io_externo(t_interfaz_io* interfaz, t_peticion_io* petici
     return;
 }
 
-void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log* logger){
+void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, int socket_memory, t_log* logger){
 
     t_kernel_mutex* mutex = buscar_mutex_por_nombre(nombre);
 
@@ -662,6 +685,18 @@ void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log*
         }
         else{
             pcb->estado = BLOCK;
+            pcb->id_bloqueo_actual++;
+            
+            t_args_suspension* args_susp = malloc(sizeof(t_args_suspension));
+            args_susp->pcb = pcb;
+            args_susp->id_bloqueo = pcb->id_bloqueo_actual;
+            args_susp->logger = logger;
+            args_susp->socket_memory = socket_memory;
+
+            pthread_t thread_susp;
+            pthread_create(&thread_susp, NULL, hilo_cronometro_suspension, args_susp);
+            pthread_detach(thread_susp);
+
             list_add(mutex->bloqueados, pcb);
             log_info(logger, "## (%d) - Bloqueado por mutex %s", pcb->pid, mutex->nombre);
 
@@ -695,7 +730,7 @@ void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, t_log*
             t_pcb* pcb_desbloqueado = list_remove(mutex->bloqueados, 0);
             mutex->duenio = pcb_desbloqueado;
 
-            meter_en_ready(pcb_desbloqueado, logger);
+            despertar_proceso(pcb_desbloqueado, logger);
             log_info(logger, "## (%d) Toma el mutex %s", pcb_desbloqueado->pid, mutex->nombre);
         }
         else{
@@ -865,5 +900,95 @@ void disparar_interrupcion(int socket_cpu, t_pcb* pcb_victima, t_log* logger){
         pcb_victima->interrupcion_enviada = true;
     }
     pthread_mutex_unlock(&pcb_victima->mutex_interrupcion);
+    return;
+}
+
+void* hilo_cronometro_suspension(void* args){
+    t_args_suspension* t_args = (t_args_suspension*) args;
+    t_pcb* pcb = t_args->pcb;
+
+    usleep(tiempo_para_suspender * 1000);
+
+    if(pcb->estado == BLOCK && pcb->id_bloqueo_actual == t_args->id_bloqueo){
+        char* estado_anterior = estado_a_string(pcb->estado);
+        pcb->estado = SUSP_BLOCK;
+        log_info(t_args->logger, "## (%d)  Pasa del estado %s al estado SUSP_BLOCK", pcb->pid, estado_anterior);
+
+        t_buffer* buffer_suspension = buffer_create(sizeof(uint32_t));
+        buffer_add_uint32(buffer_suspension, pcb->pid);
+        pthread_mutex_lock(&mutex_socket_memoria);
+        enviar_paquete(t_args->socket_memory, OP_SUSPENDER_PROCESO, buffer_suspension);
+        pthread_mutex_unlock(&mutex_socket_memoria);
+        buffer_destroy(buffer_suspension);
+    }
+
+    free(t_args);
+    return NULL;
+}
+
+void despertar_proceso(t_pcb* pcb, t_log* logger){
+
+    if(pcb->estado == SUSP_BLOCK){
+        log_info(logger, "## (%d) Pasa del estado SUSP_BLOCK al estado SUSP_READY", pcb->pid);
+
+        pcb->tiempo_en_susp_ready = time(NULL);
+
+        pthread_mutex_lock(&mutex_lista_susp_ready);
+        list_add(lista_susp_ready, pcb);
+        pthread_mutex_unlock(&mutex_lista_susp_ready);
+    }
+    else if(pcb->estado == BLOCK){
+        meter_en_ready(pcb, logger);
+    }
+}
+
+bool ordenar_suspendidos_por_prioridad_y_tiempo(void* a, void* b){
+    t_pcb* p1 = (t_pcb*) a;
+    t_pcb* p2 = (t_pcb*) b;
+
+    if(p1->prioridad_actual != p2->prioridad_actual){
+        return p1->prioridad_actual < p2->prioridad_actual;
+    }
+
+    return p1->tiempo_en_susp_ready < p2->tiempo_en_susp_ready;
+}
+
+void intentar_des_suspender_procesos(int socket_memory, t_log* logger){
+    pthread_mutex_lock(&mutex_lista_susp_ready);
+
+    if(list_is_empty(lista_susp_ready)){
+        pthread_mutex_unlock(&mutex_lista_susp_ready);
+    }
+
+    list_sort(lista_susp_ready, ordenar_suspendidos_por_prioridad_y_tiempo);
+    t_list* copia_candidatos = list_duplicate(lista_susp_ready);
+    pthread_mutex_unlock(&mutex_lista_susp_ready);
+
+    for(int i = 0; i < list_size(lista_susp_ready); i++){
+        t_pcb* pcb_candidato = list_get(lista_susp_ready, i);
+
+        bool hay_espacio_sin_compactar = consultar_espacio_a_memoria(socket_memory, pcb_candidato);
+
+        if(hay_espacio_sin_compactar){
+
+            pthread_mutex_lock(&mutex_lista_susp_ready);
+            list_remove_element(lista_susp_ready, pcb_candidato);
+            pthread_mutex_unlock(&mutex_lista_susp_ready);
+
+            t_buffer* buffer_des_susp = buffer_create(sizeof(uint32_t));
+            buffer_add_uint32(buffer_des_susp, pcb_candidato->pid);
+
+            pthread_mutex_lock(&mutex_socket_memoria);
+            enviar_paquete(socket_memory, OP_DES_SUSPENDER_PROCESO, buffer_des_susp);
+            pthread_mutex_unlock(&mutex_lista_susp_ready);
+
+            buffer_destroy(buffer_des_susp);
+
+            log_info(logger, "## (%d) Pasa del estado SUSP_READY a READY", pcb_candidato->pid);
+
+            meter_en_ready(pcb_candidato, logger);
+        }
+    }
+    list_destroy(copia_candidatos);
     return;
 }
