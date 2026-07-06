@@ -17,6 +17,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+static void enviar_respuesta_scheduler(int fd, op_code op, t_buffer *resp,
+                                       pthread_mutex_t *mtx_envio_sch);
+
 /*
  * Payloads esperados (todos vía enviar_paquete), pid siempre al inicio:
  *
@@ -98,7 +101,8 @@ static bool atender_mutex(t_buffer *buffer, t_log *logger, const char *operacion
     return true;
 }
 
-static bool atender_mem_alloc(t_buffer *buffer, configKernelMemory *cfg, t_log *logger) {
+static bool atender_mem_alloc(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                              pthread_mutex_t *mtx_envio_sch) {
     uint32_t pid = 0;
     if (!leer_pid(buffer, &pid, logger, "MEM_ALLOC")) {
         return false;
@@ -166,10 +170,17 @@ static bool atender_mem_alloc(t_buffer *buffer, configKernelMemory *cfg, t_log *
     log_info(logger,
              "## PID: %u - Segmento Creado %u - Tamaño: %u (dir_logica=%u base_fisica=%u)",
              pid, id_segmento, tamanio, dir_logica, base_fisica);
+
+    t_buffer *resp = buffer_create(sizeof(uint32_t));
+    buffer_add_uint32(resp, pid);
+    enviar_respuesta_scheduler(fd, OP_OK_MEM_ALLOC, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+
     return true;
 }
 
-static bool atender_mem_free(t_buffer *buffer, configKernelMemory *cfg, t_log *logger) {
+static bool atender_mem_free(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                             pthread_mutex_t *mtx_envio_sch) {
     uint32_t pid = 0;
     if (!leer_pid(buffer, &pid, logger, "MEM_FREE")) {
         return false;
@@ -185,6 +196,12 @@ static bool atender_mem_free(t_buffer *buffer, configKernelMemory *cfg, t_log *l
     }
 
     log_info(logger, "## MEM_FREE OK: pid=%u id_segmento=%u", pid, id_segmento);
+
+    t_buffer *resp = buffer_create(sizeof(uint32_t));
+    buffer_add_uint32(resp, pid);
+    enviar_respuesta_scheduler(fd, OP_OK_MEM_FREE, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+
     return true;
 }
 
@@ -468,9 +485,9 @@ static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, int fd, c
     case OP_MUTEX_UNLOCK:
         return atender_mutex(buffer, logger, "MUTEX_UNLOCK");
     case OP_MEM_ALLOC:
-        return atender_mem_alloc(buffer, cfg, logger);
+        return atender_mem_alloc(buffer, fd, cfg, logger, mtx_envio_sch);
     case OP_MEM_FREE:
-        return atender_mem_free(buffer, cfg, logger);
+        return atender_mem_free(buffer, fd, cfg, logger, mtx_envio_sch);
     case OP_SLEEP:
         return atender_sleep(buffer, logger);
     case OP_STDOUT:

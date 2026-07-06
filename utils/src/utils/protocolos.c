@@ -88,8 +88,9 @@ void buffer_add_string(t_buffer* buffer, uint32_t lenght, char* string){
 char* buffer_read_string(t_buffer* buffer){
 
   uint32_t lenght = buffer_read_uint32(buffer);
-  char* string = malloc(lenght);
+  char* string = malloc(lenght + 1);
   buffer_read(buffer, string, lenght);
+  string[lenght] = '\0';
 
   return string;
 }
