@@ -9,22 +9,34 @@
 
 int cpu_traducir_dir(int fd_km, uint32_t pid, uint32_t dir_logica, uint32_t tam,
                      char *out_ip, char *out_port, uint32_t *out_offset) {
-    /* Enviar pedido de traducción */
     enviar_cod_op(fd_km, OP_TRADUCIR_DIRECCION);
     enviar_uint32(fd_km, pid);
     enviar_uint32(fd_km, dir_logica);
     enviar_uint32(fd_km, tam);
 
-    /* Leer resultado: -1 = SEG_FAULT o stick no disponible */
-    int32_t resultado;
-    if (recibir_int32(fd_km, &resultado) != 0 || resultado != 0) {
+    uint32_t cant_tramos = 0;
+    if (recibir_uint32(fd_km, &cant_tramos) != 0 || cant_tramos == 0) {
         return -1;
     }
 
-    /* Leer ip (16 bytes fijos), port (8 bytes fijos) y offset */
-    if (recv(fd_km, out_ip,   INET_ADDRSTRLEN, MSG_WAITALL) <= 0) return -1;
-    if (recv(fd_km, out_port, 8,               MSG_WAITALL) <= 0) return -1;
-    if (recibir_uint32(fd_km, out_offset) != 0)                   return -1;
+    if (recv(fd_km, out_ip, INET_ADDRSTRLEN, MSG_WAITALL) <= 0) return -1;
+    if (recv(fd_km, out_port, 8, MSG_WAITALL) <= 0) return -1;
+    if (recibir_uint32(fd_km, out_offset) != 0) return -1;
+
+    uint32_t tam_tramo = 0;
+    if (recibir_uint32(fd_km, &tam_tramo) != 0) return -1;
+    (void)tam_tramo;
+
+    for (uint32_t i = 1; i < cant_tramos; i++) {
+        char ip_skip[INET_ADDRSTRLEN];
+        char port_skip[8];
+        uint32_t off_skip = 0;
+        uint32_t tam_skip = 0;
+        if (recv(fd_km, ip_skip, INET_ADDRSTRLEN, MSG_WAITALL) <= 0) return -1;
+        if (recv(fd_km, port_skip, 8, MSG_WAITALL) <= 0) return -1;
+        if (recibir_uint32(fd_km, &off_skip) != 0) return -1;
+        if (recibir_uint32(fd_km, &tam_skip) != 0) return -1;
+    }
 
     return 0;
 }

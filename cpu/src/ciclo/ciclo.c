@@ -42,9 +42,14 @@ t_instruccion decode(char* linea)
 {
     t_instruccion inst;
     inst.num_params = 0;
- 
+    inst.tipo = INST_INVALID;
+
     char* token = strtok(linea, " ");
- 
+    if (token == NULL) {
+        return inst;
+    }
+
+    bool reconocida = true;
     if      (strcmp(token, "NOOP")         == 0) inst.tipo = NOOP;
     else if (strcmp(token, "SET")          == 0) inst.tipo = SET;
     else if (strcmp(token, "SUM")          == 0) inst.tipo = SUM;
@@ -63,7 +68,12 @@ t_instruccion decode(char* linea)
     else if (strcmp(token, "STDIN")        == 0) inst.tipo = STDIN;
     else if (strcmp(token, "INIT_PROC")    == 0) inst.tipo = INIT_PROC;
     else if (strcmp(token, "EXIT")         == 0) inst.tipo = EXIT;
- 
+    else reconocida = false;
+
+    if (!reconocida) {
+        return inst;
+    }
+
     // Avanzar al primer parámetro real (saltear el nombre de la instrucción)
     token = strtok(NULL, " ");
     while (token != NULL) {
@@ -226,9 +236,20 @@ t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) {
  *   - La CPU lee sizeof(EAX)=4 bytes del MS y los guarda en EAX
  */
 t_resultado_execute ejecutar_mov_in(t_instruccion inst, t_registros* regs) {
-    // Obtener referencias a los registros destino (donde guardar) y fuente (dirección)
-    t_registro_ref ref_dato = obtener_registro(regs, inst.params[0]);
-    t_registro_ref ref_dir  = obtener_registro(regs, inst.params[1]);
+    t_registro_ref ref_dato;
+    t_registro_ref ref_dir;
+
+    if (inst.num_params == 1) {
+        ref_dato = obtener_registro(regs, inst.params[0]);
+        ref_dir.ptr = &regs->SI;
+        ref_dir.tamanio = sizeof(uint32_t);
+    } else if (inst.num_params >= 2) {
+        ref_dato = obtener_registro(regs, inst.params[0]);
+        ref_dir = obtener_registro(regs, inst.params[1]);
+    } else {
+        return ERROR;
+    }
+
     if (ref_dato.ptr == NULL || ref_dir.ptr == NULL) return ERROR;
 
     // Leer la dirección lógica desde el registro (puede ser uint8 o uint32 según el registro)
@@ -272,9 +293,20 @@ t_resultado_execute ejecutar_mov_in(t_instruccion inst, t_registros* regs) {
  *   - La CPU escribe sizeof(EAX)=4 bytes en el MS
  */
 t_resultado_execute ejecutar_mov_out(t_instruccion inst, t_registros* regs) {
-    // Obtener referencias: reg_dir contiene la dirección, reg_dato el valor a escribir
-    t_registro_ref ref_dir  = obtener_registro(regs, inst.params[0]);
-    t_registro_ref ref_dato = obtener_registro(regs, inst.params[1]);
+    t_registro_ref ref_dir;
+    t_registro_ref ref_dato;
+
+    if (inst.num_params == 1) {
+        ref_dato = obtener_registro(regs, inst.params[0]);
+        ref_dir.ptr = &regs->DI;
+        ref_dir.tamanio = sizeof(uint32_t);
+    } else if (inst.num_params >= 2) {
+        ref_dir = obtener_registro(regs, inst.params[0]);
+        ref_dato = obtener_registro(regs, inst.params[1]);
+    } else {
+        return ERROR;
+    }
+
     if (ref_dir.ptr == NULL || ref_dato.ptr == NULL) return ERROR;
 
     // Leer la dirección lógica desde el registro
@@ -312,6 +344,7 @@ t_resultado_execute ejecutar_stdout      (t_instruccion inst, t_registros* regs)
 t_resultado_execute ejecutar_stdin       (t_instruccion inst, t_registros* regs) { return SYSCALL; }
 t_resultado_execute ejecutar_init_proc   (t_instruccion inst, t_registros* regs) { return SYSCALL; }
 t_resultado_execute ejecutar_exit        (t_instruccion inst, t_registros* regs) { return SYSCALL; }
+t_resultado_execute ejecutar_invalid     (t_instruccion inst, t_registros* regs) { return ERROR; }
  
 // Tabla de punteros a funciones de execute
 t_resultado_execute (*tabla_execute[])(t_instruccion, t_registros*) = {
@@ -333,6 +366,7 @@ t_resultado_execute (*tabla_execute[])(t_instruccion, t_registros*) = {
     ejecutar_stdin,        // STDIN        = 15
     ejecutar_init_proc,    // INIT_PROC    = 16
     ejecutar_exit,         // EXIT         = 17
+    ejecutar_invalid,      // INST_INVALID = 18
 };
  
  //check interrupt
@@ -370,6 +404,14 @@ t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memo
         // Fetch
         char* linea = fetch(pid, regs, fd_memory);
 
+        if (linea == NULL || linea[0] == '\0') {
+            free(linea);
+            t_resultado_ciclo resultado_ciclo;
+            resultado_ciclo.motivo = MOTIVO_SEG_FAULT;
+            resultado_ciclo.inst.num_params = 0;
+            return resultado_ciclo;
+        }
+
         // Decode
         t_instruccion inst = decode(linea);
         free(linea);
@@ -382,17 +424,6 @@ t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memo
             regs->PC++;
         }
 
-        // Check Interrupt
-        if (check_interrupt(fd_scheduler)) {
-            log_info(logger, "## Interrupción recibida");
-            t_resultado_ciclo resultado_ciclo;
-            resultado_ciclo.motivo = MOTIVO_INTERRUPCION;
-            resultado_ciclo.inst = inst;
-            // Caller es responsable de liberar inst.params
-            return resultado_ciclo;
-        }
-
-        // Manejar SEG_FAULTS
         if (resultado == ERROR) {
             t_resultado_ciclo resultado_ciclo;
             resultado_ciclo.motivo = MOTIVO_SEG_FAULT;
@@ -400,8 +431,8 @@ t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memo
             return resultado_ciclo;
         }
 
-
-        // Manejar syscalls y exit: retornar inst con params intactos para que el caller los use
+        // Syscalls y EXIT deben reportarse antes de atender interrupciones:
+        // si EXIT se ejecutó, el proceso termina aunque haya desalojo pendiente.
         if (resultado == SYSCALL) {
             t_resultado_ciclo resultado_ciclo;
             resultado_ciclo.inst = inst;
@@ -410,7 +441,15 @@ t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memo
             } else {
                 resultado_ciclo.motivo = MOTIVO_SYSCALL;
             }
-            // Caller es responsable de liberar inst.params
+            return resultado_ciclo;
+        }
+
+        // Check Interrupt
+        if (check_interrupt(fd_scheduler)) {
+            log_info(logger, "## Interrupción recibida");
+            t_resultado_ciclo resultado_ciclo;
+            resultado_ciclo.motivo = MOTIVO_INTERRUPCION;
+            resultado_ciclo.inst = inst;
             return resultado_ciclo;
         }
 
