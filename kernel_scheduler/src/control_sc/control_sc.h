@@ -18,6 +18,7 @@ extern t_list* lista_ejecuciones;
 extern t_list* lista_interfaces_conectadas;
 extern t_list* lista_global_mutex;
 extern t_list* lista_susp_ready;
+extern t_list* lista_procesos_global;
 
 extern pthread_mutex_t mutex_NEW;
 extern pthread_mutex_t mutex_READY;
@@ -28,6 +29,7 @@ extern pthread_mutex_t mutex_lista_interfaces;
 extern pthread_mutex_t mutex_lista_global_mutex;
 extern pthread_mutex_t mutex_socket_memoria;
 extern pthread_mutex_t mutex_lista_susp_ready;
+extern pthread_mutex_t mutex_lista_procesos_global;
 
 extern sem_t sem_procesos_new;
 extern sem_t sem_procesos_ready;

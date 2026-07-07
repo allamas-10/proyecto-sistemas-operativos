@@ -36,6 +36,21 @@ void* hilo_escucha_memoria(void* args){
         case OP_NOTIF_BSOD:
 
             log_error(logger, "## Blue Screen Death (BSOD) detectado\n");
+
+            pthread_mutex_lock(&mutex_lista_global_mutex);
+            for(int i = 0; i < list_size(lista_procesos_global) ; i++){
+                t_pcb* pcb_a_matar = list_get(lista_procesos_global, i);
+
+                if(pcb_a_matar->estado != EXIT){
+                    finalizar_proceso(pcb_a_matar, "BSOD", logger);
+                }
+            }
+            pthread_mutex_unlock(&mutex_lista_procesos_global);
+
+            sleep(2);
+
+            log_error(logger, "## Apagando Kernel Scheduler por corrupción de memoria (BSOD)");
+            exit(EXIT_FAILURE);
             break;
 
         case OP_NOTIF_MEMORIA:
