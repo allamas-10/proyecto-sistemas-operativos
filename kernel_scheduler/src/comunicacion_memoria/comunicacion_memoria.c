@@ -35,18 +35,13 @@ void* hilo_escucha_memoria(void* args){
         {
         case OP_NOTIF_BSOD:
 
-            log_error(logger, "## Blue Screen of Death (BSOD) detectado - Kernel Memory reportó memoria corrupta");
-            manejar_bsod(logger);
-            // Le da tiempo a hilo_finalizador de drenar la cola de EXIT y notificar a Memoria
-            // antes de bajar el proceso.
-            usleep(300000);
-            log_error(logger, "## Kernel Scheduler finaliza su ejecución con motivo de BSOD");
-            exit(EXIT_FAILURE);
+            log_error(logger, "## Blue Screen Death (BSOD) detectado\n");
+            break;
 
         case OP_NOTIF_MEMORIA:
 
             int32_t tam_memoria;
-            log_info(logger, "## Nueva memoria disponible");
+            log_info(logger, "## Nueva memoria disponible\n");
             recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
             t_buffer* buffer = buffer_create(size);
             recv(fd_memory, buffer->stream, size, MSG_WAITALL);
@@ -173,7 +168,7 @@ void* hilo_escucha_memoria(void* args){
             for(int i = 0; i < cpus_reales_a_desalojar; i++){
                 sem_wait(&sem_cpus_desalojadas);
             }
-
+    
             op_code orden_compactar = OP_INICIAR_COMPACTACION;
             pthread_mutex_lock(&mutex_socket_memoria);
             send(fd_memory, &orden_compactar, sizeof(op_code), 0);

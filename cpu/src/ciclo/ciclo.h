@@ -24,8 +24,7 @@ typedef enum {
     STDOUT,
     STDIN,
     INIT_PROC,
-    EXIT,
-    INST_INVALIDA // instrucción no reconocida o fetch vacío: el proceso vuelve por SEG_FAULT
+    EXIT
 } t_tipo_instruccion; //acordarse de ver porque EXIT puede entrar en conflicto
 
 typedef struct {

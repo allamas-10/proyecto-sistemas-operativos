@@ -138,7 +138,6 @@ void disparar_interrupcion(int socket_cpu, t_pcb* pcb_victima, t_log* logger);
 bool ordenar_suspendidos_por_prioridad_y_tiempo(void* a, void* b);
 void intentar_des_suspender_procesos(int socket_memory, t_log* logger);
 void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger);
-void manejar_bsod(t_log* logger);
 void purgar_proceso_de_mutex(t_pcb* pcb_a_morir, t_log* logger);
 void purgar_proceso_de_io(t_pcb* pcb_a_morir, t_log* logger);
 void purgar_proceso_de_colas_estaticas(t_pcb* pcb_a_morir, t_log* logger);

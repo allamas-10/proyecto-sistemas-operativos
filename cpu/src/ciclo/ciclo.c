@@ -42,11 +42,9 @@ t_instruccion decode(char* linea)
 {
     t_instruccion inst;
     inst.num_params = 0;
-    inst.tipo = INST_INVALIDA;
-
-    char* token = linea != NULL ? strtok(linea, " ") : NULL;
-    if (token == NULL) return inst; // línea vacía (ej: fetch fuera de rango) → inválida
-
+ 
+    char* token = strtok(linea, " ");
+ 
     if      (strcmp(token, "NOOP")         == 0) inst.tipo = NOOP;
     else if (strcmp(token, "SET")          == 0) inst.tipo = SET;
     else if (strcmp(token, "SUM")          == 0) inst.tipo = SUM;
@@ -228,40 +226,32 @@ t_resultado_execute ejecutar_copy_mem(t_instruccion inst, t_registros* regs) {
  *   - La CPU lee sizeof(EAX)=4 bytes del MS y los guarda en EAX
  */
 t_resultado_execute ejecutar_mov_in(t_instruccion inst, t_registros* regs) {
-    // MOV_IN (Registro Datos): la dirección lógica de ORIGEN está en el registro SI
-    if (inst.num_params < 1) return ERROR;
+    // Obtener referencias a los registros destino (donde guardar) y fuente (dirección)
     t_registro_ref ref_dato = obtener_registro(regs, inst.params[0]);
-    if (ref_dato.ptr == NULL) return ERROR;
+    t_registro_ref ref_dir  = obtener_registro(regs, inst.params[1]);
+    if (ref_dato.ptr == NULL || ref_dir.ptr == NULL) return ERROR;
 
-    uint32_t dir_logica = regs->SI;
+    // Leer la dirección lógica desde el registro (puede ser uint8 o uint32 según el registro)
+    uint32_t dir_logica = 0;
+    memcpy(&dir_logica, ref_dir.ptr, ref_dir.tamanio);
 
-    // Traducción (puede abarcar más de un Memory Stick)
-    uint32_t cant = 0;
-    t_tramo_ms* tramos = cpu_traducir_dir_multi(g_fd_km, g_pid_actual, dir_logica,
-                                                ref_dato.tamanio, &cant);
-    if (tramos == NULL || cant == 0) {
+    // Paso 1: pedir a KM la traducción → ip, port y offset del MS
+    char     ip[INET_ADDRSTRLEN], port[8];
+    uint32_t offset = 0;
+    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_logica, ref_dato.tamanio,
+                         ip, port, &offset) != 0) {
         log_error(logger, "## MOV_IN: SEG_FAULT pid=%u dir=%u", g_pid_actual, dir_logica);
-        free(tramos);
         return ERROR;
     }
 
-    uint32_t offset_buf = 0;
-    for (uint32_t i = 0; i < cant; i++) {
-        if (cpu_ms_leer(tramos[i].ip, tramos[i].port, tramos[i].offset, tramos[i].tam,
-                        (uint8_t*)ref_dato.ptr + offset_buf, g_cpu_id) != 0) {
-            log_error(logger, "## MOV_IN: error de lectura en MS %s:%s offset=%u",
-                      tramos[i].ip, tramos[i].port, tramos[i].offset);
-            free(tramos);
-            return ERROR;
-        }
-        offset_buf += tramos[i].tam;
+    // Paso 2: conectar al MS y leer directamente, guardando en el registro destino
+    if (cpu_ms_leer(ip, port, offset, ref_dato.tamanio, ref_dato.ptr, g_cpu_id) != 0) {
+        log_error(logger, "## MOV_IN: error de lectura en MS %s:%s offset=%u", ip, port, offset);
+        return ERROR;
     }
 
-    uint32_t valor = 0;
-    memcpy(&valor, ref_dato.ptr, ref_dato.tamanio);
-    log_info(logger, "PID: %u - Acción: LEER - Dirección Física: %u - Valor: %u",
-             g_pid_actual, tramos[0].offset, valor);
-    free(tramos);
+    log_info(logger, "## MOV_IN: pid=%u dir_logica=%u → leído %u bytes desde %s:%s",
+             g_pid_actual, dir_logica, ref_dato.tamanio, ip, port);
     return CONTINUAR;
 }
 
@@ -282,40 +272,32 @@ t_resultado_execute ejecutar_mov_in(t_instruccion inst, t_registros* regs) {
  *   - La CPU escribe sizeof(EAX)=4 bytes en el MS
  */
 t_resultado_execute ejecutar_mov_out(t_instruccion inst, t_registros* regs) {
-    // MOV_OUT (Registro Datos): la dirección lógica de DESTINO está en el registro DI
-    if (inst.num_params < 1) return ERROR;
-    t_registro_ref ref_dato = obtener_registro(regs, inst.params[0]);
-    if (ref_dato.ptr == NULL) return ERROR;
+    // Obtener referencias: reg_dir contiene la dirección, reg_dato el valor a escribir
+    t_registro_ref ref_dir  = obtener_registro(regs, inst.params[0]);
+    t_registro_ref ref_dato = obtener_registro(regs, inst.params[1]);
+    if (ref_dir.ptr == NULL || ref_dato.ptr == NULL) return ERROR;
 
-    uint32_t dir_logica = regs->DI;
+    // Leer la dirección lógica desde el registro
+    uint32_t dir_logica = 0;
+    memcpy(&dir_logica, ref_dir.ptr, ref_dir.tamanio);
 
-    // Traducción (puede abarcar más de un Memory Stick)
-    uint32_t cant = 0;
-    t_tramo_ms* tramos = cpu_traducir_dir_multi(g_fd_km, g_pid_actual, dir_logica,
-                                                ref_dato.tamanio, &cant);
-    if (tramos == NULL || cant == 0) {
+    // Paso 1: pedir a KM la traducción → ip, port y offset del MS
+    char     ip[INET_ADDRSTRLEN], port[8];
+    uint32_t offset = 0;
+    if (cpu_traducir_dir(g_fd_km, g_pid_actual, dir_logica, ref_dato.tamanio,
+                         ip, port, &offset) != 0) {
         log_error(logger, "## MOV_OUT: SEG_FAULT pid=%u dir=%u", g_pid_actual, dir_logica);
-        free(tramos);
         return ERROR;
     }
 
-    uint32_t offset_buf = 0;
-    for (uint32_t i = 0; i < cant; i++) {
-        if (cpu_ms_escribir(tramos[i].ip, tramos[i].port, tramos[i].offset, tramos[i].tam,
-                            (uint8_t*)ref_dato.ptr + offset_buf, g_cpu_id) != 0) {
-            log_error(logger, "## MOV_OUT: error de escritura en MS %s:%s offset=%u",
-                      tramos[i].ip, tramos[i].port, tramos[i].offset);
-            free(tramos);
-            return ERROR;
-        }
-        offset_buf += tramos[i].tam;
+    // Paso 2: conectar al MS y escribir directamente desde el registro fuente
+    if (cpu_ms_escribir(ip, port, offset, ref_dato.tamanio, ref_dato.ptr, g_cpu_id) != 0) {
+        log_error(logger, "## MOV_OUT: error de escritura en MS %s:%s offset=%u", ip, port, offset);
+        return ERROR;
     }
 
-    uint32_t valor = 0;
-    memcpy(&valor, ref_dato.ptr, ref_dato.tamanio);
-    log_info(logger, "PID: %u - Acción: ESCRIBIR - Dirección Física: %u - Valor: %u",
-             g_pid_actual, tramos[0].offset, valor);
-    free(tramos);
+    log_info(logger, "## MOV_OUT: pid=%u dir_logica=%u → escrito %u bytes en %s:%s",
+             g_pid_actual, dir_logica, ref_dato.tamanio, ip, port);
     return CONTINUAR;
 }
  
@@ -352,17 +334,7 @@ t_resultado_execute (*tabla_execute[])(t_instruccion, t_registros*) = {
     ejecutar_init_proc,    // INIT_PROC    = 16
     ejecutar_exit,         // EXIT         = 17
 };
-
-static const char* nombre_instruccion(t_tipo_instruccion tipo) {
-    static const char* nombres[] = {
-        "NOOP", "SET", "SUM", "SUB", "JNZ", "COPY_MEM", "MOV_IN", "MOV_OUT",
-        "MUTEX_CREATE", "MUTEX_LOCK", "MUTEX_UNLOCK", "MEM_ALLOC", "MEM_FREE",
-        "SLEEP", "STDOUT", "STDIN", "INIT_PROC", "EXIT",
-    };
-    if ((size_t)tipo >= sizeof(nombres) / sizeof(nombres[0])) return "DESCONOCIDA";
-    return nombres[tipo];
-}
-
+ 
  //check interrupt
  
 int check_interrupt(int fd_scheduler)
@@ -387,9 +359,6 @@ int check_interrupt(int fd_scheduler)
  
 t_resultado_execute execute(t_instruccion inst, t_registros* regs)
 {
-    if ((size_t)inst.tipo >= sizeof(tabla_execute) / sizeof(tabla_execute[0])) {
-        return ERROR; // instrucción no reconocida (línea vacía / decode falló) -> SEG_FAULT
-    }
     return tabla_execute[inst.tipo](inst, regs);
 }
  
@@ -404,19 +373,6 @@ t_resultado_ciclo ciclo_instruccion(uint32_t pid, t_registros* regs, int fd_memo
         // Decode
         t_instruccion inst = decode(linea);
         free(linea);
-
-        // Log obligatorio: "## PID: <PID> - Ejecutando: <INSTRUCCION> - <PARAMETROS>"
-        {
-            char params_str[256] = "";
-            for (int i = 0; i < inst.num_params; i++) {
-                strncat(params_str, inst.params[i], sizeof(params_str) - strlen(params_str) - 1);
-                if (i + 1 < inst.num_params) {
-                    strncat(params_str, " ", sizeof(params_str) - strlen(params_str) - 1);
-                }
-            }
-            log_info(logger, "## PID: %u - Ejecutando: %s - %s",
-                     pid, nombre_instruccion(inst.tipo), params_str);
-        }
 
         // Execute
         t_resultado_execute resultado = execute(inst, regs);

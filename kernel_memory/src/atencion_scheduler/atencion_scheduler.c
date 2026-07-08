@@ -131,7 +131,7 @@ static bool atender_mem_alloc(t_buffer *buffer, int fd, configKernelMemory *cfg,
         km_memoria_fisica_mayor_hueco_libre() < tamanio) {
         log_info(logger, "## MEM_ALLOC: fragmentación detectada (libre=%u, mayor_hueco=%u, pedido=%u)",
                  km_memoria_fisica_total_libre(), km_memoria_fisica_mayor_hueco_libre(), tamanio);
-        if (km_compactar_memoria(cfg->compactionDelay, logger, fd, mtx_envio_sch) == 0) {
+        if (km_compactar_memoria(cfg->compactionDelay, logger) == 0) {
             base_fisica = km_memoria_fisica_asignar(tamanio, cfg->allocationStrategy, logger);
         }
     }

@@ -149,9 +149,8 @@ t_proceso_km *km_crear_contexto_ejecucion_proceso(uint32_t pid, const char *ruta
 
     km_log_instrucciones_contexto(proc->contexto, logger);
     km_registrar_proceso(proc, logger);
-    log_info(logger, "## PID: %u - Proceso Creado", proc->pid);
     log_info(logger,
-             "## Proceso pid=%u: %u instrucciones, PC=%u, segmentos=%u",
+             "## Proceso creado: pid=%u, %u instrucciones, PC=%u, segmentos=%u",
              proc->pid, proc->contexto->cant_instrucciones, proc->contexto->registros.PC,
              proc->cant_segmentos);
     return proc;
@@ -220,7 +219,7 @@ const char *km_fetch_instruccion_linea(uint32_t pid, uint32_t pc, t_log *logger)
         return NULL;
     }
 
-    log_info(logger, "## PID: %u - Obtener instrucción: %u - Instrucción: %s", pid, pc, linea);
+    log_info(logger, "## PID: %u - FETCH - Program Counter: %u - Instrucción: «%s»", pid, pc, linea);
     return linea;
 }
 
