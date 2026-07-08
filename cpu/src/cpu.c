@@ -56,6 +56,9 @@ int main(int argc, char *argv[]) {
     // de direcciones lógicas para las instrucciones MOV_IN / MOV_OUT.
     int fd_memory = conectar_a_modulo("MEMORY");
     enviar_handshake_cpu(fd_memory, cpu_id);
+    // Kernel Memory también necesita nuestro ID numérico para el log obligatorio
+    // "## CPU <ID CPU> Conectada".
+    send(fd_memory, &id_numerico, sizeof(uint32_t), 0);
     g_fd_km = fd_memory;  // guardamos en global para que ciclo.c pueda usarlo
 
     log_info(logger, "CPU %s conectada al Scheduler y Memory", cpu_id);

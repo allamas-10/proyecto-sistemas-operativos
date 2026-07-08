@@ -37,12 +37,13 @@ void ejecutar_stdin(int socket_ks, t_log* logger){
     log_info(logger, "## PID: %d - Ingrese %d caracteres:", pid, tam);
 
     char* buffer = malloc((size_t)tam);   //creo buffer donde se guardo lo que tipea por teclado
-    fgets(buffer,tam,stdin);   // leo linea que tipeo
-    int lenght = strlen(buffer);    // chequeo si la longitud es mas chica del size -> lleno con \0 
-       
+    memset(buffer, '\0', tam);  // si fgets no lee nada (EOF/error), el buffer queda relleno de \0
+    if(fgets(buffer, tam, stdin) != NULL){
+        int lenght = strlen(buffer);    // chequeo si la longitud es mas chica del size -> lleno con \0
         if(lenght < tam){
             memset(buffer + lenght, '\0',tam - lenght);
         }
+    }
 
 
      t_buffer* paquete = buffer_create(tam);  // creo paquete 
