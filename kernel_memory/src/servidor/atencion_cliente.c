@@ -300,13 +300,16 @@ void km_procesar_conexion_cliente(int fd, t_log *logger,
   }
 
   switch (op) {
-  case OP_CPU:
-    log_info(logger, "## CPU conectada (FD %d)", fd);
+  case OP_CPU: {
+    uint32_t cpu_id_numerico = 0;
+    recv(fd, &cpu_id_numerico, sizeof(uint32_t), MSG_WAITALL);
+    log_info(logger, "## CPU %u Conectada", cpu_id_numerico);
     atender_cpu(fd, logger, cfg);
     break;
+  }
 
   case OP_SCH:
-    log_info(logger, "## Kernel Scheduler conectado (FD %d)", fd);
+    log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", fd);
     if (cfg == NULL) {
       log_error(logger,
                 "Sin configuraci?n cargada; no se puede atender al scheduler");

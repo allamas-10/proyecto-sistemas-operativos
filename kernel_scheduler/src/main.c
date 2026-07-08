@@ -62,7 +62,7 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
-    log_info(log_sc, "## Conectado a Kernel Memory\n");
+    log_info(log_sc, "## Conectado a Kernel Memory");
 
     
     char* port_escucha = config_get_string_value(config_sc, "PORT");

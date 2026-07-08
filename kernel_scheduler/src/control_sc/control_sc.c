@@ -112,7 +112,7 @@ t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
   sem_init(&pcb->sem_espera_memoria, 0, 0);
   pthread_mutex_init(&pcb->mutex_interrupcion, NULL);
 
-  log_info(logger, "## (%d) Se crea el proceso en Estado: NEW", pcb->pid);
+  log_info(logger, "## (%d) Se crea el proceso - Estado: NEW", pcb->pid);
   return pcb;
 }
 
@@ -358,7 +358,7 @@ void* hilo_timer_quantum(void* args){
 
     if(existe_en_lista(socket_cpu, pid_objetivo) && pcb_actual != NULL && pcb_actual->id_rafaga == temp_args->id_rafaga){
 
-        log_info((t_log*)temp_args->log_sc, "## (%d) Desalojado por fin de quantum", pid_objetivo);
+        log_info((t_log*)temp_args->log_sc, "## (%d) - Desalojado por fin de quantum", pid_objetivo);
         disparar_interrupcion(socket_cpu, pcb_actual, (t_log*)temp_args->log_sc);
     }
 
@@ -498,7 +498,7 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         pcb->id_bloqueo_actual++;
 
         //Desarrollar la funcion
-        log_info(logger, "## (%d) Pasa del estado EXEC a BLOCK (Pedido de IO)", pcb->pid);
+        log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", pcb->pid);
         if(motivo == OP_SLEEP){
             log_info(logger, "## (%d) - Solicitó syscall: SLEEP", pcb->pid);
             uint32_t tiempo = buffer_read_uint32(buffer);
@@ -689,8 +689,7 @@ void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, int so
         if(mutex->tomado == 0){
             mutex->tomado = 1;
             mutex->duenio = pcb;
-            log_info(logger, "## (%d) Toma el mutex %s", pcb->pid, mutex->nombre);
-            pcb->estado = READY;
+            log_info(logger, "## (%d) Toma el Mutex %s", pcb->pid, mutex->nombre);
             meter_en_ready(pcb, logger);
         }
         else{
@@ -741,7 +740,7 @@ void manejar_protocolo_mutex(t_pcb* pcb, op_code operacion, char* nombre, int so
             mutex->duenio = pcb_desbloqueado;
 
             despertar_proceso(pcb_desbloqueado, logger);
-            log_info(logger, "## (%d) Toma el mutex %s", pcb_desbloqueado->pid, mutex->nombre);
+            log_info(logger, "## (%d) Toma el Mutex %s", pcb_desbloqueado->pid, mutex->nombre);
         }
         else{
             mutex->tomado = 0;
@@ -891,6 +890,89 @@ void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger){
 
 }
 
+// Junta en 'out' una copia de los punteros a pcb contenidos en 'lista' (protegida por 'mutex').
+static void bsod_recolectar_pcbs(t_list* lista, pthread_mutex_t* mutex, t_list* out){
+    if(lista == NULL) return;
+    pthread_mutex_lock(mutex);
+    t_list* copia = list_duplicate(lista);
+    pthread_mutex_unlock(mutex);
+
+    for(int i = 0; i < list_size(copia); i++){
+        list_add(out, list_get(copia, i));
+    }
+    list_destroy(copia);
+}
+
+// Ante la corrupción de memoria (desconexión de un Memory Stick), el enunciado exige
+// finalizar TODOS los Procesos del sistema (estén en el estado que estén) antes de
+// terminar el Kernel Scheduler con motivo de Blue Screen of Death (BSOD).
+void manejar_bsod(t_log* logger){
+    t_list* candidatos = list_create();
+
+    bsod_recolectar_pcbs(cola_NEW, &mutex_NEW, candidatos);
+    bsod_recolectar_pcbs(cola_READY, &mutex_READY, candidatos);
+
+    if(lista_colas_multinivel != NULL){
+        for(int i = 0; i < list_size(lista_colas_multinivel); i++){
+            t_cola_ready* cola = list_get(lista_colas_multinivel, i);
+            bsod_recolectar_pcbs(cola->procesos, &cola->mutex_cola, candidatos);
+        }
+    }
+
+    pthread_mutex_lock(&mutex_ejecuciones);
+    t_list* copia_exec = list_duplicate(lista_ejecuciones);
+    pthread_mutex_unlock(&mutex_ejecuciones);
+    for(int i = 0; i < list_size(copia_exec); i++){
+        t_ejecucion* exec = list_get(copia_exec, i);
+        if(exec->pcb != NULL) list_add(candidatos, exec->pcb);
+    }
+    list_destroy(copia_exec);
+
+    pthread_mutex_lock(&mutex_lista_global_mutex);
+    t_list* copia_mutex = list_duplicate(lista_global_mutex);
+    pthread_mutex_unlock(&mutex_lista_global_mutex);
+    for(int i = 0; i < list_size(copia_mutex); i++){
+        t_kernel_mutex* m = list_get(copia_mutex, i);
+        bsod_recolectar_pcbs(m->bloqueados, &m->mutex_instancia, candidatos);
+    }
+    list_destroy(copia_mutex);
+
+    // Incluye tanto BLOCK como SUSP_BLOCK: al suspenderse, el proceso sigue en esta cola.
+    pthread_mutex_lock(&mutex_lista_interfaces);
+    t_list* copia_if = list_duplicate(lista_interfaces_conectadas);
+    pthread_mutex_unlock(&mutex_lista_interfaces);
+    for(int i = 0; i < list_size(copia_if); i++){
+        t_interfaz_io* interfaz = list_get(copia_if, i);
+        t_list* peticiones = list_create();
+        bsod_recolectar_pcbs(interfaz->procesos_bloqueados, &interfaz->mutex_cola, peticiones);
+        for(int j = 0; j < list_size(peticiones); j++){
+            t_peticion_io* p = list_get(peticiones, j);
+            if(p->pcb != NULL) list_add(candidatos, p->pcb);
+        }
+        list_destroy(peticiones);
+    }
+    list_destroy(copia_if);
+
+    bsod_recolectar_pcbs(lista_susp_ready, &mutex_lista_susp_ready, candidatos);
+
+    // Deduplicar por PID (un mismo pcb puede haber sido visto en más de un lugar
+    // por una carrera benigna entre la recolección y una transición de estado) y finalizar.
+    t_list* ya_finalizados = list_create();
+    for(int i = 0; i < list_size(candidatos); i++){
+        t_pcb* pcb = list_get(candidatos, i);
+        if(pcb == NULL || pcb->estado == EXIT) continue;
+
+        uint32_t pid_buscado = pcb->pid;
+        bool _mismo_pid(void* p){ return ((t_pcb*)p)->pid == pid_buscado; }
+        if(list_any_satisfy(ya_finalizados, _mismo_pid)) continue;
+
+        list_add(ya_finalizados, pcb);
+        finalizar_proceso(pcb, "BSOD", logger);
+    }
+    list_destroy(ya_finalizados);
+    list_destroy(candidatos);
+}
+
 void disparar_interrupcion(int socket_cpu, t_pcb* pcb_victima, t_log* logger){
 
     pthread_mutex_lock(&pcb_victima->mutex_interrupcion);
@@ -922,7 +1004,7 @@ void* hilo_cronometro_suspension(void* args){
     if(pcb->estado == BLOCK && pcb->id_bloqueo_actual == t_args->id_bloqueo){
         char* estado_anterior = estado_a_string(pcb->estado);
         pcb->estado = SUSP_BLOCK;
-        log_info(t_args->logger, "## (%d)  Pasa del estado %s al estado SUSP_BLOCK", pcb->pid, estado_anterior);
+        log_info(t_args->logger, "## (%d) Pasa del estado %s al estado SUSP_BLOCK", pcb->pid, estado_anterior);
 
         t_buffer* buffer_suspension = buffer_create(sizeof(uint32_t));
         buffer_add_uint32(buffer_suspension, pcb->pid);
@@ -995,7 +1077,7 @@ void intentar_des_suspender_procesos(int socket_memory, t_log* logger){
 
             buffer_destroy(buffer_des_susp);
 
-            log_info(logger, "## (%d) Pasa del estado SUSP_READY a READY", pcb_candidato->pid);
+            log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", pcb_candidato->pid);
 
             meter_en_ready(pcb_candidato, logger);
         }

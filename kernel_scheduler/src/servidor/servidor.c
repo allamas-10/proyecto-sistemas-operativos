@@ -166,7 +166,7 @@ void gestionar_cpu(t_cpu* cpu, int socket_memory, t_log* logger, t_config* confi
         }
         case OP_INIT_PROC:
         {
-            log_info(logger, "## (%d) Solicitó syscall: INIT_PROC", pcb_actual->pid);
+            log_info(logger, "## (%d) - Solicitó syscall: INIT_PROC", pcb_actual->pid);
             char* path = buffer_read_string(buffer);
             uint32_t prioridad_nueva = buffer_read_uint32(buffer);
 
@@ -183,6 +183,8 @@ void gestionar_cpu(t_cpu* cpu, int socket_memory, t_log* logger, t_config* confi
             uint32_t id_segmento = buffer_read_uint32(buffer);
             uint32_t tam_segmento = buffer_read_uint32(buffer);
             buffer_destroy(buffer);
+
+            log_info(logger, "## (%d) - Solicitó syscall: MEM_ALLOC", pcb_actual->pid);
 
             pcb_actual->en_syscall_memoria = true;
 
@@ -225,6 +227,9 @@ void gestionar_cpu(t_cpu* cpu, int socket_memory, t_log* logger, t_config* confi
         {
             uint32_t id_segmento = buffer_read_uint32(buffer);
             buffer_destroy(buffer);
+
+            log_info(logger, "## (%d) - Solicitó syscall: MEM_FREE", pcb_actual->pid);
+
             pcb_actual->en_syscall_memoria = true;
             reenviar_paquete_a_memoria(socket_memory, cod_op, pcb_actual->pid, id_segmento);
 
@@ -238,7 +243,6 @@ void gestionar_cpu(t_cpu* cpu, int socket_memory, t_log* logger, t_config* confi
             buffer_add_uint32(buffer_proceso, pcb_actual->pid);
             enviar_paquete(cpu->socket, OP_PROCESO, buffer_proceso);
             buffer_destroy(buffer_proceso);
-            log_info(logger, "## (%d) Solicitó syscall de memoria (op=%d)", pcb_actual->pid, (int)cod_op);
 
             if(pcb_actual->interrupcion_pendiente){
                 disparar_interrupcion(cpu->socket, pcb_actual, logger);
@@ -310,7 +314,8 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
             pthread_mutex_unlock(&interfaz->mutex_cola);
 
             if(peticion_terminada != NULL){
-                log_info(logger, "## (%d) finalizó IO y pasa a READY", peticion_terminada->pcb->pid);
+                const char* destino = peticion_terminada->pcb->estado == SUSP_BLOCK ? "SUSP. READY" : "READY";
+                log_info(logger, "## (%d) finalizó IO y pasa a %s", peticion_terminada->pcb->pid, destino);
                 despertar_proceso(peticion_terminada->pcb, logger);
             }
             free(peticion_terminada);
@@ -335,8 +340,11 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
 
             solicitar_escritura_a_memoria(socket_memory, peticion_terminada->pcb->pid, peticion_terminada->dir, peticion_terminada->tam, texto_ingresado);
             sem_wait(&interfaz->sem_espera_memoria);
-            log_info(logger, "## (%d) finalizó IO y pasa a READY", peticion_terminada->pcb->pid);
-            
+            {
+                const char* destino = peticion_terminada->pcb->estado == SUSP_BLOCK ? "SUSP. READY" : "READY";
+                log_info(logger, "## (%d) finalizó IO y pasa a %s", peticion_terminada->pcb->pid, destino);
+            }
+
             despertar_proceso(peticion_terminada->pcb, logger);
             free(texto_ingresado);
             free(peticion_terminada);
