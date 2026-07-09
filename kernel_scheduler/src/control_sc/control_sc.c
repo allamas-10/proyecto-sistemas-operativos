@@ -9,6 +9,8 @@ t_list* lista_global_mutex;
 t_list* lista_colas_multinivel;
 t_list* lista_susp_ready;
 t_list* lista_procesos_global;
+t_list* lista_espera_creacion;
+t_list* lista_espera_memoria;
 
 pthread_mutex_t mutex_NEW;
 pthread_mutex_t mutex_READY;
@@ -21,12 +23,16 @@ pthread_mutex_t mutex_socket_memoria;
 pthread_mutex_t mutex_pid;
 pthread_mutex_t mutex_lista_susp_ready;
 pthread_mutex_t mutex_lista_procesos_global;
+pthread_mutex_t mutex_espera_creacion;
+pthread_mutex_t mutex_espera_memoria;
+pthread_mutex_t mutex_dessuspension;
 
 sem_t sem_procesos_new;
 sem_t sem_procesos_ready;
 sem_t sem_cpus_libres;
 sem_t sem_procesos_exit;
 sem_t sem_cpus_desalojadas;
+sem_t sem_fin_compactacion;
 
 t_pcb* pcb_en_exe = NULL;
 pthread_mutex_t mutex_EXEC;
@@ -109,13 +115,15 @@ t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
   pcb->id_bloqueo_actual = 0;
   pcb->tiempo_en_susp_ready = 0;
   pcb->entra_en_memoria = false;
+  pcb->espera_asincrona_memoria = false;
+  pcb->des_suspension_exitosa = false;
   pcb->estado = NEW;
   pcb->id_rafaga = 0;
   sem_init(&pcb->sem_espera_memoria, 0, 0);
   pthread_mutex_init(&pcb->mutex_interrupcion, NULL);
   list_add(lista_procesos_global, pcb);
 
-  log_info(logger, "## (%d) Se crea el proceso en Estado: NEW", pcb->pid);
+  log_info(logger, "## (%d) Se crea el proceso - Estado: NEW", pcb->pid);
   return pcb;
 }
 
@@ -140,6 +148,8 @@ void iniciar_planificador(){
     lista_global_mutex = list_create();
     lista_susp_ready = list_create();
     lista_procesos_global = list_create();
+    lista_espera_creacion = list_create();
+    lista_espera_memoria = list_create();
 
     //Se inician los mutex
     pthread_mutex_init(&mutex_NEW, NULL);
@@ -153,6 +163,9 @@ void iniciar_planificador(){
     pthread_mutex_init(&mutex_socket_memoria, NULL);
     pthread_mutex_init(&mutex_lista_susp_ready, NULL);
     pthread_mutex_init(&mutex_lista_procesos_global, NULL);
+    pthread_mutex_init(&mutex_espera_creacion, NULL);
+    pthread_mutex_init(&mutex_espera_memoria, NULL);
+    pthread_mutex_init(&mutex_dessuspension, NULL);
 
     //Se inician los semaforos
     sem_init(&sem_procesos_new, 0, 0);
@@ -160,6 +173,7 @@ void iniciar_planificador(){
     sem_init(&sem_cpus_libres, 0, 0);
     sem_init(&sem_procesos_exit, 0, 0);
     sem_init(&sem_cpus_desalojadas, 0, 0);
+    sem_init(&sem_fin_compactacion, 0, 0);
 
 
     return;
@@ -188,11 +202,9 @@ void manejar_creacion_proceso_syscall(char* path, uint32_t prioridad, int socket
     t_pcb* nuevo_pcb = crear_pcb(nuevo_pid, prioridad, logger);
     notificar_creacion_a_memoria(socket_memory, nuevo_pid, path);
 
-    pthread_mutex_lock(&mutex_NEW);
-    list_add(cola_NEW, nuevo_pcb);
-    pthread_mutex_unlock(&mutex_NEW);
-
-    sem_post(&sem_procesos_new);
+    pthread_mutex_lock(&mutex_espera_creacion);
+    list_add(lista_espera_creacion, nuevo_pcb);
+    pthread_mutex_unlock(&mutex_espera_creacion);
 
     return;
 }
@@ -258,7 +270,7 @@ void* hilo_largo_plazo(void* args){
 
     t_log* logger = (t_log*) args;
     while(1){
-        //Esperamos a que hayan procesos en ready
+        //Esperamos a que hayan procesos en new
         sem_wait(&sem_procesos_new);
 
         pthread_mutex_lock(&mutex_NEW);
@@ -289,7 +301,7 @@ void* hilo_corto_plazo(void* args){
         sem_wait(&sem_cpus_libres);
 
         while(compactacion_en_curso){
-            usleep(1000);
+            sem_wait(&sem_fin_compactacion);
         }
 
         t_pcb* pcb_a_ejecutar = planificar_segun_algoritmo(algoritmo_global);
@@ -372,7 +384,7 @@ void* hilo_timer_quantum(void* args){
 
     if(existe_en_lista(socket_cpu, pid_objetivo) && pcb_actual != NULL && pcb_actual->id_rafaga == temp_args->id_rafaga){
 
-        log_info((t_log*)temp_args->log_sc, "## (%d) Desalojado por fin de quantum", pid_objetivo);
+        log_info((t_log*)temp_args->log_sc, "## (%d) - Desalojado por fin de quantum", pid_objetivo);
         disparar_interrupcion(socket_cpu, pcb_actual, (t_log*)temp_args->log_sc);
     }
 
@@ -471,12 +483,13 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         log_info(logger, "## (%d) - Solicitó syscall: EXIT", pcb->pid);
         buffer_destroy(buffer);
         pcb->estado = EXIT;
+        log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", pcb->pid);
+
         pthread_mutex_lock(&mutex_EXIT);
         list_add(cola_EXIT, pcb);
         pthread_mutex_unlock(&mutex_EXIT);
         sem_post(&sem_procesos_exit);
-
-        log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", pcb->pid);
+        
         break;
     
     case OP_PROCESO_INTERRUPTED:
@@ -512,7 +525,7 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         pcb->id_bloqueo_actual++;
 
         //Desarrollar la funcion
-        log_info(logger, "## (%d) Pasa del estado EXEC a BLOCK (Pedido de IO)", pcb->pid);
+        log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", pcb->pid);
         if(motivo == OP_SLEEP){
             log_info(logger, "## (%d) - Solicitó syscall: SLEEP", pcb->pid);
             uint32_t tiempo = buffer_read_uint32(buffer);
@@ -521,8 +534,8 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         }
         else if(motivo == OP_STDIN){
             log_info(logger, "## (%d) - Solicitó syscall: STDIN", pcb->pid);
-            uint32_t tam = buffer_read_uint32(buffer);
             uint32_t dir = buffer_read_uint32(buffer);
+            uint32_t tam = buffer_read_uint32(buffer);
             bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDIN, logger, socket_memory);
         }
         else{
@@ -936,7 +949,7 @@ void* hilo_cronometro_suspension(void* args){
     if(pcb->estado == BLOCK && pcb->id_bloqueo_actual == t_args->id_bloqueo){
         char* estado_anterior = estado_a_string(pcb->estado);
         pcb->estado = SUSP_BLOCK;
-        log_info(t_args->logger, "## (%d)  Pasa del estado %s al estado SUSP_BLOCK", pcb->pid, estado_anterior);
+        log_info(t_args->logger, "## (%d) Pasa del estado %s al estado SUSP_BLOCK", pcb->pid, estado_anterior);
 
         t_buffer* buffer_suspension = buffer_create(sizeof(uint32_t));
         buffer_add_uint32(buffer_suspension, pcb->pid);
@@ -945,7 +958,7 @@ void* hilo_cronometro_suspension(void* args){
         pthread_mutex_unlock(&mutex_socket_memoria);
         buffer_destroy(buffer_suspension);
 
-        intentar_des_suspender_procesos(t_args->socket_memory, t_args->logger);
+        lanzar_des_suspension_async(t_args->socket_memory, t_args->logger);
     }
 
     free(t_args);
@@ -988,35 +1001,37 @@ void intentar_des_suspender_procesos(int socket_memory, t_log* logger){
     }
 
     list_sort(lista_susp_ready, ordenar_suspendidos_por_prioridad_y_tiempo);
-    t_list* copia_candidatos = list_duplicate(lista_susp_ready);
-    pthread_mutex_unlock(&mutex_lista_susp_ready);
 
-    for(int i = 0; i < list_size(copia_candidatos); i++){
-        t_pcb* pcb_candidato = list_get(copia_candidatos, i);
+    for(int i = 0; i < list_size(lista_susp_ready); i++){
+        t_pcb* pcb_candidato = list_get(lista_susp_ready, i);
+        t_buffer* buffer_des_susp = buffer_create(sizeof(uint32_t));
+        buffer_add_uint32(buffer_des_susp, pcb_candidato->pid);
 
-        bool hay_espacio_sin_compactar = consultar_espacio_a_memoria(socket_memory, pcb_candidato);
+        pthread_mutex_lock(&mutex_socket_memoria);
+        enviar_paquete(socket_memory, OP_DES_SUSPENDER_PROCESO, buffer_des_susp);
+        pthread_mutex_unlock(&mutex_socket_memoria);
+        
+        pthread_mutex_unlock(&mutex_lista_susp_ready);
 
-        if(hay_espacio_sin_compactar){
+        sem_wait(&pcb_candidato->sem_espera_memoria);
 
-            pthread_mutex_lock(&mutex_lista_susp_ready);
+        pthread_mutex_lock(&mutex_lista_susp_ready);
+
+        if(pcb_candidato->des_suspension_exitosa){
             list_remove_element(lista_susp_ready, pcb_candidato);
-            pthread_mutex_unlock(&mutex_lista_susp_ready);
+            i--;
 
-            t_buffer* buffer_des_susp = buffer_create(sizeof(uint32_t));
-            buffer_add_uint32(buffer_des_susp, pcb_candidato->pid);
-
-            pthread_mutex_lock(&mutex_socket_memoria);
-            enviar_paquete(socket_memory, OP_DES_SUSPENDER_PROCESO, buffer_des_susp);
-            pthread_mutex_unlock(&mutex_socket_memoria);
-
-            buffer_destroy(buffer_des_susp);
-
-            log_info(logger, "## (%d) Pasa del estado SUSP_READY a READY", pcb_candidato->pid);
-
+            log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", pcb_candidato->pid);
             meter_en_ready(pcb_candidato, logger);
         }
+        else{
+            break;
+        }
+        
+        //bool hay_espacio_sin_compactar = consultar_espacio_a_memoria(socket_memory, pcb_candidato);
     }
-    list_destroy(copia_candidatos);
+    pthread_mutex_unlock(&mutex_lista_susp_ready);
+        
     return;
 }
 
@@ -1130,5 +1145,27 @@ void purgar_proceso_de_colas_estaticas(t_pcb* pcb_a_morir, t_log* logger){
         }
         pthread_mutex_unlock(&mutex_READY);
     }
+    return;
+}
+
+void* hilo_dessuspension(void* args){
+    int socket_memory = ((t_args_susp*)args)->socket_memory;
+    t_log* logger = ((t_args_susp*)args)->logger;
+    free(args);
+
+    pthread_mutex_lock(&mutex_dessuspension);
+    lanzar_des_suspension_async(socket_memory, logger);
+    pthread_mutex_unlock(&mutex_dessuspension);
+    return NULL;
+}
+
+void lanzar_des_suspension_async(int socket_memory, t_log* logger){
+    t_args_susp* args = malloc(sizeof(t_args_susp));
+    args->socket_memory = socket_memory;
+    args->logger = logger;
+
+    pthread_t thread;
+    pthread_create(&thread, NULL, hilo_dessuspension, args);
+    pthread_detach(thread);
     return;
 }

@@ -26,6 +26,8 @@ typedef struct{
     sem_t sem_espera_memoria;
     pthread_mutex_t mutex_interrupcion;
     bool entra_en_memoria;
+    bool espera_asincrona_memoria;
+    bool des_suspension_exitosa;
     uint32_t id_rafaga;
 } t_pcb;
 

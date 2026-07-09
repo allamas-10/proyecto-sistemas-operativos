@@ -19,6 +19,8 @@ extern t_list* lista_interfaces_conectadas;
 extern t_list* lista_global_mutex;
 extern t_list* lista_susp_ready;
 extern t_list* lista_procesos_global;
+extern t_list* lista_espera_creacion;
+extern t_list* lista_espera_memoria;
 
 extern pthread_mutex_t mutex_NEW;
 extern pthread_mutex_t mutex_READY;
@@ -30,12 +32,16 @@ extern pthread_mutex_t mutex_lista_global_mutex;
 extern pthread_mutex_t mutex_socket_memoria;
 extern pthread_mutex_t mutex_lista_susp_ready;
 extern pthread_mutex_t mutex_lista_procesos_global;
+extern pthread_mutex_t mutex_espera_creacion;
+extern pthread_mutex_t mutex_espera_memoria;
+extern pthread_mutex_t mutex_dessuspension;
 
 extern sem_t sem_procesos_new;
 extern sem_t sem_procesos_ready;
 extern sem_t sem_cpus_libres;
 extern sem_t sem_procesos_exit;
 extern sem_t sem_cpus_desalojadas;
+extern sem_t sem_fin_compactacion;
 
 extern char* algoritmo_global;
 extern int tiempo_para_suspender;
@@ -69,6 +75,11 @@ typedef struct{
     t_log* log_sc;
     uint32_t id_rafaga;
 } t_args_quantum;
+
+typedef struct{
+    int socket_memory;
+    t_log* logger;
+} t_args_susp;
 typedef struct{
     int socket_cpu;
     uint32_t cpu_id;
@@ -144,5 +155,7 @@ void purgar_proceso_de_mutex(t_pcb* pcb_a_morir, t_log* logger);
 void purgar_proceso_de_io(t_pcb* pcb_a_morir, t_log* logger);
 void purgar_proceso_de_colas_estaticas(t_pcb* pcb_a_morir, t_log* logger);
 
+void* hilo_dessuspension(void* args);
+void lanzar_des_suspension_async(int socket_memory, t_log* logger);
 
 #endif

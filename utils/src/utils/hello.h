@@ -71,6 +71,10 @@ typedef enum{
     // kernel memory a sch para decirle que ya esta listo la operacion de alloc o free
     OP_OK_MEM_ALLOC,
     OP_OK_MEM_FREE,
+    // kernel memory -> kernel scheduler: no hay suficiente espacio en memoria para alojar el pedido 
+    OP_MEM_ALLOC_ESPERA,
+    // kernel memory -> kernel scheduler: le avisa si entra el proceso al dessuspender o no
+    OP_RESPUESTA_DES_SUSPENSION,
     /** Kernel Memory ↔ SWAP: lectura/escritura de bloques. */
     OP_SWAP_LEER_BLOQUE,
     OP_SWAP_ESCRIBIR_BLOQUE,
