@@ -19,7 +19,9 @@ static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
 static bool cmp_hueco_base(void *a, void *b) {
     t_hueco *ha = a;
     t_hueco *hb = b;
-    return ha->base > hb->base;
+    /* list_sort: true => a queda antes que b. Orden ASCENDENTE por base,
+     * requisito de fusionar_huecos_libres() que compara pares adyacentes. */
+    return ha->base < hb->base;
 }
 
 static void ordenar_huecos(void) {
@@ -126,7 +128,11 @@ uint32_t km_memoria_fisica_asignar(uint32_t tam, const char *estrategia, t_log *
 
     uint32_t base_asignada = hueco->base;
     if (hueco->tam == tam) {
-        hueco->libre = false;
+        /* El hueco se saca de la lista: si quedara marcado como ocupado,
+         * quedaría intercalado entre huecos libres contiguos impidiendo que
+         * fusionar_huecos_libres() los una (fragmentación fantasma). */
+        list_remove_element(g_huecos, hueco);
+        free(hueco);
         log_info(logger,
                  "## Memoria física: segmento ocupó hueco completo base=%u tam=%u",
                  base_asignada, tam);
@@ -302,4 +308,14 @@ bool km_memoria_fisica_caben_asignaciones(const uint32_t *tams, uint32_t cant,
 
     list_destroy_and_destroy_elements(huecos, free);
     return caben;
+}
+
+void km_memoria_fisica_dump_huecos(t_log *logger) {
+    km_memoria_fisica_init();
+    pthread_mutex_lock(&g_mtx);
+    for (int i = 0; i < list_size(g_huecos); i++) {
+        t_hueco *h = list_get(g_huecos, i);
+        log_info(logger, "##   hueco[%d]: base=%u tam=%u libre=%d", i, h->base, h->tam, h->libre);
+    }
+    pthread_mutex_unlock(&g_mtx);
 }

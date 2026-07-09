@@ -83,7 +83,13 @@ typedef enum{
     // kernel scheduler a kernel memory para decirle que saque un proceso de swap
     OP_DES_SUSPENDER_PROCESO,
     // kernel memory a kernel scheduler para decirle si entra el proceso o no
-    OP_RESPUESTA_CHECK_ESPACIO
+    OP_RESPUESTA_CHECK_ESPACIO,
+    // kernel memory a kernel scheduler: no hay memoria para el MEM_ALLOC ahora;
+    // el pedido queda encolado y se responderá OP_OK_MEM_ALLOC cuando se libere espacio
+    OP_MEM_ALLOC_ESPERA,
+    // kernel memory a kernel scheduler: resultado de OP_DES_SUSPENDER_PROCESO
+    // (pid + 1/0). Puede fallar si otro pedido ocupó el hueco entre el check y la orden.
+    OP_RESPUESTA_DES_SUSPENSION
 } op_code;
 
 /** Valor de retorno de `recibir_handshake` si falla recv o conexión cerrada. */

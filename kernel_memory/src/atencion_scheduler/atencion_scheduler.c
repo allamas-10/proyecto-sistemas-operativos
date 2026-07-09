@@ -101,30 +101,25 @@ static bool atender_mutex(t_buffer *buffer, t_log *logger, const char *operacion
     return true;
 }
 
-static bool atender_mem_alloc(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
-                              pthread_mutex_t *mtx_envio_sch) {
-    uint32_t pid = 0;
-    if (!leer_pid(buffer, &pid, logger, "MEM_ALLOC")) {
-        return false;
-    }
-    if ((size_t)(buffer->size - buffer->offset) < 2 * sizeof(uint32_t)) {
-        log_error(logger, "MEM_ALLOC: payload incompleto (pid=%u)", pid);
-        return false;
-    }
-    uint32_t id_segmento = buffer_read_uint32(buffer);
-    uint32_t tamanio = buffer_read_uint32(buffer);
+/* Pedidos de MEM_ALLOC que no entraron en memoria: quedan en espera hasta que
+ * otra operación (free / finalización / suspensión) libere espacio. Solo se
+ * accede desde el hilo de atención del scheduler, por lo que no necesita mutex. */
+typedef struct {
+    uint32_t pid;
+    uint32_t id_segmento;
+    uint32_t tamanio;
+} t_alloc_pendiente;
 
-    if (km_obtener_proceso(pid) == NULL) {
-        log_error(logger, "MEM_ALLOC: proceso pid=%u inexistente", pid);
-        return false;
-    }
+static t_list *g_allocs_pendientes = NULL;
 
-    if (tamanio == 0 || tamanio > cfg->segmentMaxSize) {
-        log_error(logger, "MEM_ALLOC: tamaño %u inválido (max=%u) pid=%u",
-                  tamanio, cfg->segmentMaxSize, pid);
-        return false;
-    }
-
+/*
+ * Intenta asignar y dejar operativo el segmento (memoria física + tabla del
+ * proceso + init en el stick) y responde OP_OK_MEM_ALLOC. Devuelve true si lo
+ * logró; false si no hay espacio (ni siquiera compactando).
+ */
+static bool intentar_alloc_segmento(uint32_t pid, uint32_t id_segmento, uint32_t tamanio,
+                                    int fd, configKernelMemory *cfg, t_log *logger,
+                                    pthread_mutex_t *mtx_envio_sch) {
     uint32_t base_fisica = km_memoria_fisica_asignar(tamanio, cfg->allocationStrategy, logger);
     if (base_fisica == UINT32_MAX &&
         km_memoria_fisica_total_libre() >= tamanio &&
@@ -136,7 +131,6 @@ static bool atender_mem_alloc(t_buffer *buffer, int fd, configKernelMemory *cfg,
         }
     }
     if (base_fisica == UINT32_MAX) {
-        log_error(logger, "MEM_ALLOC: sin memoria física para pid=%u tam=%u", pid, tamanio);
         return false;
     }
 
@@ -179,6 +173,94 @@ static bool atender_mem_alloc(t_buffer *buffer, int fd, configKernelMemory *cfg,
     return true;
 }
 
+/*
+ * Avisa al scheduler que se liberó memoria principal (para que evalúe
+ * des-suspender procesos). El payload es la memoria libre actual en bytes.
+ */
+static void notificar_memoria_liberada(int fd, t_log *logger, pthread_mutex_t *mtx_envio_sch) {
+    int32_t libre = (int32_t)km_memoria_fisica_total_libre();
+    t_buffer *resp = buffer_create(sizeof(int32_t));
+    buffer_add(resp, &libre, sizeof(int32_t));
+    enviar_respuesta_scheduler(fd, OP_NOTIF_MEMORIA, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+    log_info(logger, "## Notificada memoria liberada al scheduler (libre=%d)", libre);
+}
+
+/* Reintenta los MEM_ALLOC en espera; se invoca cada vez que se libera memoria. */
+static void km_reintentar_allocs_pendientes(int fd, configKernelMemory *cfg, t_log *logger,
+                                            pthread_mutex_t *mtx_envio_sch) {
+    if (g_allocs_pendientes == NULL || list_is_empty(g_allocs_pendientes)) {
+        return;
+    }
+    int i = 0;
+    while (i < list_size(g_allocs_pendientes)) {
+        t_alloc_pendiente *p = list_get(g_allocs_pendientes, i);
+        if (km_obtener_proceso(p->pid) == NULL) {
+            /* El proceso terminó mientras esperaba memoria: descartar el pedido. */
+            list_remove(g_allocs_pendientes, i);
+            free(p);
+            continue;
+        }
+        if (intentar_alloc_segmento(p->pid, p->id_segmento, p->tamanio, fd, cfg, logger,
+                                    mtx_envio_sch)) {
+            log_info(logger, "## MEM_ALLOC pid=%u resuelto tras espera de memoria", p->pid);
+            list_remove(g_allocs_pendientes, i);
+            free(p);
+        } else {
+            i++;
+        }
+    }
+}
+
+static bool atender_mem_alloc(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                              pthread_mutex_t *mtx_envio_sch) {
+    uint32_t pid = 0;
+    if (!leer_pid(buffer, &pid, logger, "MEM_ALLOC")) {
+        return false;
+    }
+    if ((size_t)(buffer->size - buffer->offset) < 2 * sizeof(uint32_t)) {
+        log_error(logger, "MEM_ALLOC: payload incompleto (pid=%u)", pid);
+        return false;
+    }
+    uint32_t id_segmento = buffer_read_uint32(buffer);
+    uint32_t tamanio = buffer_read_uint32(buffer);
+
+    if (km_obtener_proceso(pid) == NULL) {
+        log_error(logger, "MEM_ALLOC: proceso pid=%u inexistente", pid);
+        return false;
+    }
+
+    if (tamanio == 0 || tamanio > cfg->segmentMaxSize) {
+        log_error(logger, "MEM_ALLOC: tamaño %u inválido (max=%u) pid=%u",
+                  tamanio, cfg->segmentMaxSize, pid);
+        return false;
+    }
+
+    if (!intentar_alloc_segmento(pid, id_segmento, tamanio, fd, cfg, logger, mtx_envio_sch)) {
+        /* No hay espacio ahora: el pedido queda en espera y se avisa al scheduler
+         * para que bloquee al proceso y libere la CPU. Se resolverá cuando otra
+         * operación libere memoria. */
+        if (g_allocs_pendientes == NULL) {
+            g_allocs_pendientes = list_create();
+        }
+        t_alloc_pendiente *p = malloc(sizeof(t_alloc_pendiente));
+        p->pid = pid;
+        p->id_segmento = id_segmento;
+        p->tamanio = tamanio;
+        list_add(g_allocs_pendientes, p);
+
+        log_info(logger, "## MEM_ALLOC pid=%u tam=%u sin espacio: queda en espera de memoria",
+                 pid, tamanio);
+
+        t_buffer *resp = buffer_create(sizeof(uint32_t));
+        buffer_add_uint32(resp, pid);
+        enviar_respuesta_scheduler(fd, OP_MEM_ALLOC_ESPERA, resp, mtx_envio_sch);
+        buffer_destroy(resp);
+    }
+
+    return true;
+}
+
 static bool atender_mem_free(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
                              pthread_mutex_t *mtx_envio_sch) {
     uint32_t pid = 0;
@@ -201,6 +283,9 @@ static bool atender_mem_free(t_buffer *buffer, int fd, configKernelMemory *cfg, 
     buffer_add_uint32(resp, pid);
     enviar_respuesta_scheduler(fd, OP_OK_MEM_FREE, resp, mtx_envio_sch);
     buffer_destroy(resp);
+
+    km_reintentar_allocs_pendientes(fd, cfg, logger, mtx_envio_sch);
+    notificar_memoria_liberada(fd, logger, mtx_envio_sch);
 
     return true;
 }
@@ -283,13 +368,19 @@ static bool atender_crear_contexto(t_buffer *buffer, configKernelMemory *cfg, t_
     return true;
 }
 
-static bool atender_finalizacion(t_buffer *buffer, configKernelMemory *cfg, t_log *logger) {
+static bool atender_finalizacion(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
+                                 pthread_mutex_t *mtx_envio_sch) {
     uint32_t pid = 0;
     if (!leer_pid(buffer, &pid, logger, "EXIT")) {
         return false;
     }
     km_proceso_finalizar(pid, cfg, logger);
     log_info(logger, "## FINALIZACION OK: pid=%u", pid);
+
+    /* La finalización liberó los segmentos del proceso: reintentar allocs en espera. */
+    km_reintentar_allocs_pendientes(fd, cfg, logger, mtx_envio_sch);
+    notificar_memoria_liberada(fd, logger, mtx_envio_sch);
+
     return true;
 }
 
@@ -320,6 +411,11 @@ static bool atender_suspender(t_buffer *buffer, int fd, configKernelMemory *cfg,
         log_error(logger, "SUSPENDER: falló para pid=%u", pid);
         return false;
     }
+
+    /* La suspensión liberó memoria principal: reintentar allocs en espera. */
+    km_reintentar_allocs_pendientes(fd, cfg, logger, mtx_envio_sch);
+    notificar_memoria_liberada(fd, logger, mtx_envio_sch);
+
     return true;
 }
 
@@ -352,8 +448,6 @@ static bool atender_check_espacio_des_suspension(t_buffer *buffer, int fd, confi
 
 static bool atender_desuspender(t_buffer *buffer, int fd, configKernelMemory *cfg, t_log *logger,
                                 pthread_mutex_t *mtx_envio_sch) {
-    (void)fd;
-    (void)mtx_envio_sch;
     uint32_t pid = 0;
     if (!leer_pid(buffer, &pid, logger, "DES_SUSPENDER")) {
         return false;
@@ -362,10 +456,22 @@ static bool atender_desuspender(t_buffer *buffer, int fd, configKernelMemory *cf
         log_error(logger, "DES_SUSPENDER: proceso pid=%u inexistente", pid);
         return false;
     }
-    if (km_proceso_desuspender(pid, cfg, logger) != 0) {
-        log_error(logger, "DES_SUSPENDER: falló para pid=%u", pid);
-        return false;
+
+    /* Puede fallar sin ser un error de protocolo: entre el CHECK_ESPACIO y esta
+     * orden, otro pedido (p.ej. un MEM_ALLOC en espera) pudo ocupar el hueco.
+     * Se le responde el resultado al scheduler: si falló, el proceso sigue
+     * suspendido y se reintentará cuando vuelva a liberarse memoria. */
+    bool exito = km_proceso_desuspender(pid, cfg, logger) == 0;
+    if (!exito) {
+        log_warning(logger, "DES_SUSPENDER: sin espacio para pid=%u (se reintentará)", pid);
     }
+
+    t_buffer *resp = buffer_create(sizeof(uint32_t) * 2);
+    buffer_add_uint32(resp, pid);
+    buffer_add_uint32(resp, exito ? 1u : 0u);
+    enviar_respuesta_scheduler(fd, OP_RESPUESTA_DES_SUSPENSION, resp, mtx_envio_sch);
+    buffer_destroy(resp);
+
     return true;
 }
 
@@ -500,7 +606,7 @@ static bool procesar_operacion_scheduler(op_code op, t_buffer *buffer, int fd, c
         return atender_crear_contexto(buffer, cfg, logger, on_contexto_creado,
                                       "CREAR_CONTEXTO_PROCESO", false);
     case OP_FINALIZACION_PROCESO:
-        return atender_finalizacion(buffer, cfg, logger);
+        return atender_finalizacion(buffer, fd, cfg, logger, mtx_envio_sch);
     case OP_SUSPENDER_PROCESO:
         return atender_suspender(buffer, fd, cfg, logger, mtx_envio_sch);
     case OP_CHECK_ESPACIO_DES_SUSPENSION:

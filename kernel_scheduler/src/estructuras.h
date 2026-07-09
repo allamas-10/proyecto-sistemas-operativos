@@ -27,6 +27,8 @@ typedef struct{
     pthread_mutex_t mutex_interrupcion;
     bool entra_en_memoria;
     uint32_t id_rafaga;
+    // true si Kernel Memory respondió que el MEM_ALLOC quedó en espera de espacio
+    bool alloc_en_espera;
 } t_pcb;
 
 typedef struct{

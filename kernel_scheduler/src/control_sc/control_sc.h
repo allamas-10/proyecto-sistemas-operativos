@@ -18,6 +18,7 @@ extern t_list* lista_ejecuciones;
 extern t_list* lista_interfaces_conectadas;
 extern t_list* lista_global_mutex;
 extern t_list* lista_susp_ready;
+extern t_list* lista_espera_memoria;
 
 extern pthread_mutex_t mutex_NEW;
 extern pthread_mutex_t mutex_READY;
@@ -28,6 +29,7 @@ extern pthread_mutex_t mutex_lista_interfaces;
 extern pthread_mutex_t mutex_lista_global_mutex;
 extern pthread_mutex_t mutex_socket_memoria;
 extern pthread_mutex_t mutex_lista_susp_ready;
+extern pthread_mutex_t mutex_lista_espera_memoria;
 
 extern sem_t sem_procesos_new;
 extern sem_t sem_procesos_ready;
@@ -36,6 +38,7 @@ extern sem_t sem_procesos_exit;
 extern sem_t sem_cpus_desalojadas;
 
 extern char* algoritmo_global;
+extern int socket_memoria_global;
 extern int tiempo_para_suspender;
 extern bool compactacion_en_curso;
 
@@ -137,6 +140,7 @@ void actualizar_en_colas_ready(t_pcb* pcb);
 void disparar_interrupcion(int socket_cpu, t_pcb* pcb_victima, t_log* logger);
 bool ordenar_suspendidos_por_prioridad_y_tiempo(void* a, void* b);
 void intentar_des_suspender_procesos(int socket_memory, t_log* logger);
+void lanzar_des_suspension_async(int socket_memory, t_log* logger);
 void finalizar_proceso(t_pcb* pcb, char* motivo, t_log* logger);
 void manejar_bsod(t_log* logger);
 void purgar_proceso_de_mutex(t_pcb* pcb_a_morir, t_log* logger);

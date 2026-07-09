@@ -38,4 +38,7 @@ bool km_memoria_fisica_caben_asignaciones(const uint32_t *tams, uint32_t cant,
 /** Deja un único hueco libre al final tras compactar. */
 void km_memoria_fisica_reconstruir_huecos(uint32_t fin_ocupado, uint32_t total_mem, t_log *logger);
 
+/** Loguea (nivel DEBUG-ish vía info) el estado de la lista de huecos, para diagnóstico. */
+void km_memoria_fisica_dump_huecos(t_log *logger);
+
 #endif

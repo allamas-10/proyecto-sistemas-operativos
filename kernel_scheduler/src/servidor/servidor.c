@@ -204,8 +204,33 @@ void gestionar_cpu(t_cpu* cpu, int socket_memory, t_log* logger, t_config* confi
             if(pcb_actual->estado == EXIT){
                 borrar_ejecucion(cpu->socket, pcb_actual->pid);
             }
+            else if(pcb_actual->alloc_en_espera){
+                // Kernel Memory no tiene espacio ahora: el proceso se bloquea
+                // esperando memoria y la CPU queda libre para otros procesos.
+                // Cuando se libere espacio llegará OP_OK_MEM_ALLOC y el proceso
+                // volverá a READY desde hilo_escucha_memoria.
+                pcb_actual->alloc_en_espera = false;
+                pthread_mutex_lock(&pcb_actual->mutex_interrupcion);
+                pcb_actual->interrupcion_enviada = false;
+                pcb_actual->interrupcion_pendiente = false;
+                pthread_mutex_unlock(&pcb_actual->mutex_interrupcion);
+
+                pcb_actual->estado = BLOCK;
+                log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", pcb_actual->pid);
+
+                pthread_mutex_lock(&mutex_lista_espera_memoria);
+                list_add(lista_espera_memoria, pcb_actual);
+                pthread_mutex_unlock(&mutex_lista_espera_memoria);
+
+                borrar_ejecucion(cpu->socket, pcb_actual->pid);
+
+                pthread_mutex_lock(&mutex_lista_cpus);
+                list_add(lista_cpus, cpu);
+                pthread_mutex_unlock(&mutex_lista_cpus);
+                sem_post(&sem_cpus_libres);
+            }
             else{
-                
+
                 pthread_mutex_lock(&pcb_actual->mutex_interrupcion);
                 pcb_actual->interrupcion_enviada = false;
                 pthread_mutex_unlock(&pcb_actual->mutex_interrupcion);
@@ -220,7 +245,7 @@ void gestionar_cpu(t_cpu* cpu, int socket_memory, t_log* logger, t_config* confi
                 }
             }
 
- 
+
             break;
         }
         case OP_MEM_FREE:
@@ -326,8 +351,11 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
             }
         }
         else if(cod_op == OP_FIN_CON_DATOS){
+            // La petición se deja en la cola hasta confirmar la escritura: el hilo
+            // que recibe OP_OK_ESCRITURA de Kernel Memory identifica a qué interfaz
+            // postearle el semáforo mirando el pid al frente de esta misma cola.
             pthread_mutex_lock(&interfaz->mutex_cola);
-            t_peticion_io* peticion_terminada = list_remove(interfaz->procesos_bloqueados, 0);
+            t_peticion_io* peticion_terminada = list_get(interfaz->procesos_bloqueados, 0);
             pthread_mutex_unlock(&interfaz->mutex_cola);
 
             char* texto_ingresado = malloc(peticion_terminada->tam);
@@ -340,6 +368,10 @@ void gestionar_io(int socket, int socket_memory, t_log* logger, op_code cod_op){
 
             solicitar_escritura_a_memoria(socket_memory, peticion_terminada->pcb->pid, peticion_terminada->dir, peticion_terminada->tam, texto_ingresado);
             sem_wait(&interfaz->sem_espera_memoria);
+
+            pthread_mutex_lock(&interfaz->mutex_cola);
+            list_remove(interfaz->procesos_bloqueados, 0);
+            pthread_mutex_unlock(&interfaz->mutex_cola);
             {
                 const char* destino = peticion_terminada->pcb->estado == SUSP_BLOCK ? "SUSP. READY" : "READY";
                 log_info(logger, "## (%d) finalizó IO y pasa a %s", peticion_terminada->pcb->pid, destino);

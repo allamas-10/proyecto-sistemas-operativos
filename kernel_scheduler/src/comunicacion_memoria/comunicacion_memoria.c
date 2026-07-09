@@ -54,7 +54,7 @@ void* hilo_escucha_memoria(void* args){
             buffer_destroy(buffer);
 
             log_info(logger, "Memoria disponible: %d", (int32_t) tam_memoria);
-            intentar_des_suspender_procesos(fd_memory, logger);
+            lanzar_des_suspension_async(fd_memory, logger);
             break;
 
         case OP_NOTIF_CONTEXTO_CREADO:
@@ -68,6 +68,11 @@ void* hilo_escucha_memoria(void* args){
             buffer_destroy(buffer_contexto);
 
             log_info(logger, "Memoria confirmó la creación del contexto para el PID: %d", pid_confirmado);
+
+            // Recién ahora el proceso puede pasar de NEW a READY: si se despachara
+            // antes de esta confirmación, la CPU pediría un contexto inexistente
+            // en Kernel Memory y quedaría colgada esperando la respuesta.
+            sem_post(&sem_procesos_new);
 
             break;
 
@@ -183,7 +188,7 @@ void* hilo_escucha_memoria(void* args){
         case OP_COMPACTACION_FINALIZADA:
             log_info(logger, "## Fin de compactación");
             compactacion_en_curso = false;
-            intentar_des_suspender_procesos(fd_memory, logger);
+            lanzar_des_suspension_async(fd_memory, logger);
             break;
         
         case OP_OK_MEM_ALLOC:
@@ -209,14 +214,60 @@ void* hilo_escucha_memoria(void* args){
 
             if(pcb_esperando != NULL){
                 sem_post(&pcb_esperando->sem_espera_memoria);
+                break;
+            }
+
+            // No está en ejecución: puede ser un MEM_ALLOC diferido que se resolvió
+            // mientras el proceso estaba bloqueado esperando memoria.
+            uint32_t pid_buscado = pid_despierto;
+            bool _espera_memoria(void* p){ return ((t_pcb*)p)->pid == pid_buscado; }
+            pthread_mutex_lock(&mutex_lista_espera_memoria);
+            t_pcb* pcb_diferido = list_remove_by_condition(lista_espera_memoria, _espera_memoria);
+            pthread_mutex_unlock(&mutex_lista_espera_memoria);
+
+            if(pcb_diferido != NULL){
+                log_info(logger, "## (%d) finalizó la espera de memoria", pcb_diferido->pid);
+                meter_en_ready(pcb_diferido, logger);
             }
             else{
                 log_error(logger, "Llegó respuesta de memoria para pid %d pero no está en ejecución", pid_despierto);
             }
             break;
         }
-        case OP_RESPUESTA_CHECK_ESPACIO:
+        case OP_MEM_ALLOC_ESPERA:
         {
+            recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
+            t_buffer* buffer_espera = buffer_create(size);
+            recv(fd_memory, buffer_espera->stream, size, MSG_WAITALL);
+
+            uint32_t pid_en_espera = buffer_read_uint32(buffer_espera);
+            buffer_destroy(buffer_espera);
+
+            t_pcb* pcb_alloc = NULL;
+            pthread_mutex_lock(&mutex_ejecuciones);
+            for(int i = 0; i < list_size(lista_ejecuciones); i++){
+                t_ejecucion* exec = list_get(lista_ejecuciones, i);
+                if(exec->pcb->pid == pid_en_espera){
+                    pcb_alloc = exec->pcb;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&mutex_ejecuciones);
+
+            if(pcb_alloc != NULL){
+                pcb_alloc->alloc_en_espera = true;
+                sem_post(&pcb_alloc->sem_espera_memoria);
+            }
+            else{
+                log_error(logger, "MEM_ALLOC_ESPERA para pid %d pero no está en ejecución", pid_en_espera);
+            }
+            break;
+        }
+        case OP_RESPUESTA_CHECK_ESPACIO:
+        case OP_RESPUESTA_DES_SUSPENSION:
+        {
+            // Ambas respuestas comparten formato (pid + 1/0) y destinatario: el
+            // hilo de des-suspensión, que espera con el pcb aún en lista_susp_ready.
             recv(fd_memory, &size, sizeof(uint32_t), MSG_WAITALL);
             t_buffer* buffer_resp = buffer_create(size);
             recv(fd_memory, buffer_resp->stream, size, MSG_WAITALL);

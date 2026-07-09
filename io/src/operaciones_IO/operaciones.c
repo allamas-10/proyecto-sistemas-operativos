@@ -36,26 +36,28 @@ void ejecutar_stdin(int socket_ks, t_log* logger){
    
     log_info(logger, "## PID: %d - Ingrese %d caracteres:", pid, tam);
 
-    char* buffer = malloc((size_t)tam);   //creo buffer donde se guardo lo que tipea por teclado
-    memset(buffer, '\0', tam);  // si fgets no lee nada (EOF/error), el buffer queda relleno de \0
-    if(fgets(buffer, tam, stdin) != NULL){
-        int lenght = strlen(buffer);    // chequeo si la longitud es mas chica del size -> lleno con \0
-        if(lenght < tam){
-            memset(buffer + lenght, '\0',tam - lenght);
-        }
+    // Se lee la línea completa y se trunca/rellena a 'tam' bytes (enunciado:
+    // si es más larga se corta, si es más corta se completa con '\0').
+    char* buffer = malloc((size_t)tam);
+    memset(buffer, '\0', tam);
+    char linea[1024];
+    if(fgets(linea, sizeof(linea), stdin) != NULL){
+        linea[strcspn(linea, "\n")] = '\0';
+        size_t len = strlen(linea);
+        if(len > tam) len = tam;
+        memcpy(buffer, linea, len);
     }
 
-
-     t_buffer* paquete = buffer_create(tam);  // creo paquete 
-           // agrego direccion y input
-    buffer_add(paquete, buffer, tam);
-    send(socket_ks,paquete->stream,paquete->size,0);
-    buffer_destroy(paquete);
-    free(buffer);
-    op_code fin = OP_FIN;  // lE aviso que termino
+    // Protocolo que espera el Kernel Scheduler para STDIN:
+    // [OP_FIN_CON_DATOS][uint32 size][size bytes leídos]
+    op_code fin = OP_FIN_CON_DATOS;
     send(socket_ks, &fin, sizeof(op_code), 0);
+    uint32_t payload_size = tam;
+    send(socket_ks, &payload_size, sizeof(uint32_t), 0);
+    send(socket_ks, buffer, tam, 0);
+    free(buffer);
     log_info(logger,"## PID: %d - Fin de IO",pid);
-    
+
 
 }
 

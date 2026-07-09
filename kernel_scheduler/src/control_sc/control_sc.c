@@ -8,6 +8,7 @@ t_list* lista_interfaces_conectadas;
 t_list* lista_global_mutex;
 t_list* lista_colas_multinivel;
 t_list* lista_susp_ready;
+t_list* lista_espera_memoria;
 
 pthread_mutex_t mutex_NEW;
 pthread_mutex_t mutex_READY;
@@ -19,6 +20,7 @@ pthread_mutex_t mutex_lista_global_mutex;
 pthread_mutex_t mutex_socket_memoria;
 pthread_mutex_t mutex_pid;
 pthread_mutex_t mutex_lista_susp_ready;
+pthread_mutex_t mutex_lista_espera_memoria;
 
 sem_t sem_procesos_new;
 sem_t sem_procesos_ready;
@@ -30,6 +32,7 @@ t_pcb* pcb_en_exe = NULL;
 pthread_mutex_t mutex_EXEC;
 
 uint32_t pid_global = 1;
+int socket_memoria_global = -1;
 char* algoritmo_global;
 char* desalojo_habilitado;
 bool compactacion_en_curso = false;
@@ -109,6 +112,7 @@ t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
   pcb->entra_en_memoria = false;
   pcb->estado = NEW;
   pcb->id_rafaga = 0;
+  pcb->alloc_en_espera = false;
   sem_init(&pcb->sem_espera_memoria, 0, 0);
   pthread_mutex_init(&pcb->mutex_interrupcion, NULL);
 
@@ -136,6 +140,7 @@ void iniciar_planificador(){
     lista_interfaces_conectadas = list_create();
     lista_global_mutex = list_create();
     lista_susp_ready = list_create();
+    lista_espera_memoria = list_create();
 
     //Se inician los mutex
     pthread_mutex_init(&mutex_NEW, NULL);
@@ -148,6 +153,7 @@ void iniciar_planificador(){
     pthread_mutex_init(&mutex_pid, NULL);
     pthread_mutex_init(&mutex_socket_memoria, NULL);
     pthread_mutex_init(&mutex_lista_susp_ready, NULL);
+    pthread_mutex_init(&mutex_lista_espera_memoria, NULL);
 
     //Se inician los semaforos
     sem_init(&sem_procesos_new, 0, 0);
@@ -170,7 +176,9 @@ void crear_proceso_inicial(char* path_inicial, int fd_kernelmemory, t_log* logge
     list_add(cola_NEW, pcb_inicial);
     pthread_mutex_unlock(&mutex_NEW);
 
-    sem_post(&sem_procesos_new);
+    // El sem_post de sem_procesos_new lo hace hilo_escucha_memoria al recibir
+    // OP_NOTIF_CONTEXTO_CREADO: el proceso no puede pasar a READY (y ser
+    // despachado a una CPU) antes de que su contexto exista en Kernel Memory.
     return;
 }
 
@@ -187,7 +195,7 @@ void manejar_creacion_proceso_syscall(char* path, uint32_t prioridad, int socket
     list_add(cola_NEW, nuevo_pcb);
     pthread_mutex_unlock(&mutex_NEW);
 
-    sem_post(&sem_procesos_new);
+    // Ver crear_proceso_inicial: el post lo hace la confirmación de Kernel Memory.
 
     return;
 }
@@ -457,12 +465,16 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         log_info(logger, "## (%d) - Solicitó syscall: EXIT", pcb->pid);
         buffer_destroy(buffer);
         pcb->estado = EXIT;
+
+        /* Loguear ANTES de publicar el pcb en cola_EXIT: apenas se hace el
+         * sem_post, hilo_finalizador puede destruir el pcb y leer pcb->pid
+         * acá sería use-after-free (se vio pid basura en la prueba PHP). */
+        log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", pcb->pid);
+
         pthread_mutex_lock(&mutex_EXIT);
         list_add(cola_EXIT, pcb);
         pthread_mutex_unlock(&mutex_EXIT);
         sem_post(&sem_procesos_exit);
-
-        log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", pcb->pid);
         break;
     
     case OP_PROCESO_INTERRUPTED:
@@ -507,8 +519,9 @@ void manejar_retorno_proceso(t_pcb* pcb, op_code motivo, t_log* logger, t_buffer
         }
         else if(motivo == OP_STDIN){
             log_info(logger, "## (%d) - Solicitó syscall: STDIN", pcb->pid);
-            uint32_t tam = buffer_read_uint32(buffer);
+            // La CPU serializa (direccion, tamaño) — mismo orden que STDOUT.
             uint32_t dir = buffer_read_uint32(buffer);
+            uint32_t tam = buffer_read_uint32(buffer);
             bloquear_proceso_en_interfaz(pcb, 0, tam, dir, IO_STDIN, logger, socket_memory);
         }
         else{
@@ -1023,11 +1036,19 @@ void despertar_proceso(t_pcb* pcb, t_log* logger){
     if(pcb->estado == SUSP_BLOCK){
         log_info(logger, "## (%d) Pasa del estado SUSP_BLOCK al estado SUSP_READY", pcb->pid);
 
+        pcb->estado = SUSP_READY;
         pcb->tiempo_en_susp_ready = time(NULL);
 
         pthread_mutex_lock(&mutex_lista_susp_ready);
         list_add(lista_susp_ready, pcb);
         pthread_mutex_unlock(&mutex_lista_susp_ready);
+
+        // Puede haber memoria libre disponible desde antes de que este proceso
+        // llegara a SUSP_READY: sin este intento quedaría suspendido hasta que
+        // OTRO evento libere memoria (que podría no ocurrir nunca).
+        if(socket_memoria_global >= 0){
+            lanzar_des_suspension_async(socket_memoria_global, logger);
+        }
     }
     else if(pcb->estado == BLOCK){
         meter_en_ready(pcb, logger);
@@ -1043,6 +1064,37 @@ bool ordenar_suspendidos_por_prioridad_y_tiempo(void* a, void* b){
     }
 
     return p1->tiempo_en_susp_ready < p2->tiempo_en_susp_ready;
+}
+
+/*
+ * La des-suspensión consulta espacio a Kernel Memory y espera su respuesta,
+ * que llega por hilo_escucha_memoria. Por eso NO puede ejecutarse inline en
+ * ese mismo hilo (se bloquearía esperándose a sí mismo): se corre en un hilo
+ * aparte, serializado con un mutex para evitar des-suspensiones concurrentes.
+ */
+typedef struct {
+    int socket_memory;
+    t_log* logger;
+} t_args_dessuspension;
+
+static pthread_mutex_t mutex_dessuspension = PTHREAD_MUTEX_INITIALIZER;
+
+static void* hilo_des_suspension(void* args){
+    t_args_dessuspension* a = (t_args_dessuspension*) args;
+    pthread_mutex_lock(&mutex_dessuspension);
+    intentar_des_suspender_procesos(a->socket_memory, a->logger);
+    pthread_mutex_unlock(&mutex_dessuspension);
+    free(a);
+    return NULL;
+}
+
+void lanzar_des_suspension_async(int socket_memory, t_log* logger){
+    t_args_dessuspension* a = malloc(sizeof(t_args_dessuspension));
+    a->socket_memory = socket_memory;
+    a->logger = logger;
+    pthread_t th;
+    pthread_create(&th, NULL, hilo_des_suspension, a);
+    pthread_detach(th);
 }
 
 void intentar_des_suspender_procesos(int socket_memory, t_log* logger){
@@ -1064,10 +1116,6 @@ void intentar_des_suspender_procesos(int socket_memory, t_log* logger){
 
         if(hay_espacio_sin_compactar){
 
-            pthread_mutex_lock(&mutex_lista_susp_ready);
-            list_remove_element(lista_susp_ready, pcb_candidato);
-            pthread_mutex_unlock(&mutex_lista_susp_ready);
-
             t_buffer* buffer_des_susp = buffer_create(sizeof(uint32_t));
             buffer_add_uint32(buffer_des_susp, pcb_candidato->pid);
 
@@ -1077,7 +1125,21 @@ void intentar_des_suspender_procesos(int socket_memory, t_log* logger){
 
             buffer_destroy(buffer_des_susp);
 
-            log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", pcb_candidato->pid);
+            // Esperar la confirmación de Kernel Memory: entre el check de espacio
+            // y la des-suspensión, otro pedido (p.ej. un MEM_ALLOC en espera) pudo
+            // ocupar el hueco. El pcb sigue en lista_susp_ready hasta confirmar,
+            // que es donde el handler de la respuesta lo busca para despertarnos.
+            sem_wait(&pcb_candidato->sem_espera_memoria);
+
+            if(!pcb_candidato->entra_en_memoria){
+                log_warning(logger, "Des-suspensión de %d falló (hueco ocupado); sigue suspendido",
+                            pcb_candidato->pid);
+                continue;
+            }
+
+            pthread_mutex_lock(&mutex_lista_susp_ready);
+            list_remove_element(lista_susp_ready, pcb_candidato);
+            pthread_mutex_unlock(&mutex_lista_susp_ready);
 
             meter_en_ready(pcb_candidato, logger);
         }
@@ -1151,6 +1213,17 @@ void purgar_proceso_de_io(t_pcb* pcb_a_morir, t_log* logger){
 }
 
 void purgar_proceso_de_colas_estaticas(t_pcb* pcb_a_morir, t_log* logger){
+    pthread_mutex_lock(&mutex_lista_espera_memoria);
+    for(int i = 0; i < list_size(lista_espera_memoria); i++){
+        t_pcb* pcb = list_get(lista_espera_memoria, i);
+        if(pcb->pid == pcb_a_morir->pid){
+            list_remove(lista_espera_memoria, i);
+            log_info(logger, "## Proceso %d removido de la espera de memoria por finalización", pcb_a_morir->pid);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex_lista_espera_memoria);
+
     pthread_mutex_lock(&mutex_lista_susp_ready);
     for(int i = 0; i < list_size(lista_susp_ready); i++){
         t_pcb* pcb = list_get(lista_susp_ready, i);

@@ -95,7 +95,10 @@ static int restaurar_segmento_desde_swap(uint32_t pid, uint32_t id_segmento, uin
         return -1;
     }
 
-    char *datos = calloc(1, limite);
+    /* El buffer debe ser múltiplo del tamaño de bloque: km_swap_leer_bloque
+     * escribe SIEMPRE un bloque completo, aunque el último esté parcialmente
+     * ocupado por el segmento (limite puede no ser múltiplo de tam_bloque). */
+    char *datos = calloc(1, (size_t)cant_bloques * tam_bloque);
     if (datos == NULL) {
         km_memoria_fisica_liberar(base_fisica, limite, logger);
         return -1;
@@ -211,6 +214,9 @@ bool km_proceso_puede_desuspender_sin_compactar(uint32_t pid, configKernelMemory
     uint32_t cant_seg = lista.cant;
     log_info(logger, "## CHECK_ESPACIO pid=%u: %u segmento(s), %u bytes → %s",
              pid, cant_seg, total, cabe ? "ENTRA sin compactar" : "NO entra sin compactar");
+    if (!cabe) {
+        km_memoria_fisica_dump_huecos(logger);
+    }
 
     free(tams);
     free(lista.segmentos);

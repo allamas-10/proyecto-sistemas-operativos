@@ -63,6 +63,7 @@ int main(int argc, char* argv[]) {
     }
 
     log_info(log_sc, "## Conectado a Kernel Memory");
+    socket_memoria_global = fd_kernelmemory;
 
     
     char* port_escucha = config_get_string_value(config_sc, "PORT");
