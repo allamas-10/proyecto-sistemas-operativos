@@ -8,6 +8,7 @@ t_list* lista_interfaces_conectadas;
 t_list* lista_global_mutex;
 t_list* lista_colas_multinivel;
 t_list* lista_susp_ready;
+t_list* lista_procesos_global;
 
 pthread_mutex_t mutex_NEW;
 pthread_mutex_t mutex_READY;
@@ -19,6 +20,7 @@ pthread_mutex_t mutex_lista_global_mutex;
 pthread_mutex_t mutex_socket_memoria;
 pthread_mutex_t mutex_pid;
 pthread_mutex_t mutex_lista_susp_ready;
+pthread_mutex_t mutex_lista_procesos_global;
 
 sem_t sem_procesos_new;
 sem_t sem_procesos_ready;
@@ -111,6 +113,7 @@ t_pcb* crear_pcb(uint32_t pid, uint32_t prioridad, t_log* logger){
   pcb->id_rafaga = 0;
   sem_init(&pcb->sem_espera_memoria, 0, 0);
   pthread_mutex_init(&pcb->mutex_interrupcion, NULL);
+  list_add(lista_procesos_global, pcb);
 
   log_info(logger, "## (%d) Se crea el proceso en Estado: NEW", pcb->pid);
   return pcb;
@@ -136,6 +139,7 @@ void iniciar_planificador(){
     lista_interfaces_conectadas = list_create();
     lista_global_mutex = list_create();
     lista_susp_ready = list_create();
+    lista_procesos_global = list_create();
 
     //Se inician los mutex
     pthread_mutex_init(&mutex_NEW, NULL);
@@ -148,6 +152,7 @@ void iniciar_planificador(){
     pthread_mutex_init(&mutex_pid, NULL);
     pthread_mutex_init(&mutex_socket_memoria, NULL);
     pthread_mutex_init(&mutex_lista_susp_ready, NULL);
+    pthread_mutex_init(&mutex_lista_procesos_global, NULL);
 
     //Se inician los semaforos
     sem_init(&sem_procesos_new, 0, 0);
@@ -235,6 +240,15 @@ void* hilo_finalizador(void* args){
 
         sem_destroy(&pcb->sem_espera_memoria);
         pthread_mutex_destroy(&pcb->mutex_interrupcion);
+
+        pthread_mutex_lock(&mutex_lista_procesos_global);
+
+        bool _es_el_mismo_pcb(void* p){
+            return ((t_pcb*)p)->pid == pcb->pid;
+        }
+
+        list_remove_by_condition(lista_procesos_global, _es_el_mismo_pcb);
+        pthread_mutex_unlock(&mutex_lista_procesos_global);
         free(pcb);
     }
     return NULL;
@@ -930,6 +944,8 @@ void* hilo_cronometro_suspension(void* args){
         enviar_paquete(t_args->socket_memory, OP_SUSPENDER_PROCESO, buffer_suspension);
         pthread_mutex_unlock(&mutex_socket_memoria);
         buffer_destroy(buffer_suspension);
+
+        intentar_des_suspender_procesos(t_args->socket_memory, t_args->logger);
     }
 
     free(t_args);
