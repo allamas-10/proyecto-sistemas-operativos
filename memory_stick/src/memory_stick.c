@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <arpa/inet.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -62,11 +63,32 @@ void iniciar_logger(void) {
     }
 }
 
+/*---------------- SERVIDOR PARA CPUs ----------------*/
+
+// El SO asigna un puerto libre (bind en 0). Así pueden coexistir N Memory Sticks
+// sin colisiones ni configuración manual de LISTEN_PORT.
+int abrir_servidor_puerto_dinamico(uint32_t *listen_port_out) {
+    int socket_servidor = iniciar_servidor("0");
+    if (socket_servidor < 0) {
+        return -1;
+    }
+
+    struct sockaddr_in direccion;
+    socklen_t tam_direccion = sizeof(direccion);
+    if (getsockname(socket_servidor, (struct sockaddr *)&direccion, &tam_direccion) != 0) {
+        close(socket_servidor);
+        return -1;
+    }
+
+    *listen_port_out = ntohs(direccion.sin_port);
+    return socket_servidor;
+}
+
 /*---------------- CONEXION A KERNEL MEMORY ----------------*/
 
 // Al arrancar, el Memory Stick se conecta al Kernel Memory para avisarle cuánta
 // memoria aporta al sistema. A partir de ahí KM lo considera en la memoria total.
-void conectar_a_kernel_memory(uint32_t memoria_bytes) {
+void conectar_a_kernel_memory(uint32_t memoria_bytes, uint32_t listen_port) {
     char *ip_kernel_memory     = config_get_string_value(config, "KERNEL_MEMORY_IP");
     char *puerto_kernel_memory = config_get_string_value(config, "KERNEL_MEMORY_PORT");
 
@@ -96,7 +118,6 @@ void conectar_a_kernel_memory(uint32_t memoria_bytes) {
     }
 
     // Le informamos en qué puerto escuchamos peticiones de datos
-    uint32_t listen_port = (uint32_t)config_get_int_value(config, "LISTEN_PORT");
     if (enviar_uint32(socket_kernel_memory, listen_port) != 0) {
         log_error(logger, "No se pudo enviar listen_port a Kernel Memory");
         close(socket_kernel_memory);
@@ -108,23 +129,10 @@ void conectar_a_kernel_memory(uint32_t memoria_bytes) {
     log_info(logger, "## Conectado a Kernel Memory");
 }
 
-/*---------------- SERVIDOR PARA CPUs ----------------*/
-
 // El Memory Stick se queda escuchando conexiones entrantes de CPUs.
 // Cada vez que una CPU se conecta, lanzamos un hilo dedicado para atenderla.
 // Así podemos atender múltiples CPUs al mismo tiempo (concurrente).
-void iniciar_servidor_memory_stick(void) {
-    char *puerto_escucha = config_get_string_value(config, "LISTEN_PORT");
-
-    int socket_servidor = iniciar_servidor(puerto_escucha);
-    if (socket_servidor < 0) {
-        log_error(logger, "No se pudo abrir el puerto %s", puerto_escucha);
-        terminar_programa();
-        exit(EXIT_FAILURE);
-    }
-
-    log_info(logger, "Memory Stick escuchando en puerto %s", puerto_escucha);
-
+void atender_conexiones_cpu(int socket_servidor) {
     // Loop infinito: el main thread se queda acá para siempre aceptando nuevas conexiones
     while (1) {
         // accept() bloquea hasta que alguien (una CPU) se conecta a nuestro puerto

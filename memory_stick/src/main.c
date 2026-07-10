@@ -36,9 +36,19 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    conectar_a_kernel_memory(memoria);
+    uint32_t listen_port = 0;
+    int socket_servidor = abrir_servidor_puerto_dinamico(&listen_port);
+    if (socket_servidor < 0) {
+        log_error(logger, "No se pudo abrir un puerto de escucha dinámico");
+        terminar_programa();
+        return EXIT_FAILURE;
+    }
 
-    iniciar_servidor_memory_stick();
+    log_info(logger, "Memory Stick escuchando en puerto %u", listen_port);
+
+    conectar_a_kernel_memory(memoria, listen_port);
+
+    atender_conexiones_cpu(socket_servidor);
 
     terminar_programa();
     return EXIT_SUCCESS;

@@ -17,11 +17,14 @@ extern uint32_t  memory_delay_ms;
 void iniciar_logger(void);
 void iniciar_config(char *config_path);
 
+/* servidor para CPUs (puerto asignado por el SO) */
+int abrir_servidor_puerto_dinamico(uint32_t *listen_port_out);
+
 /* conexion a KM */
-void conectar_a_kernel_memory(uint32_t memoria_bytes);
+void conectar_a_kernel_memory(uint32_t memoria_bytes, uint32_t listen_port);
 
 /* servidor para CPUs */
-void iniciar_servidor_memory_stick(void);
+void atender_conexiones_cpu(int socket_servidor);
 void *atender_cpu(void *arg);
 
 /* finalizacion */
