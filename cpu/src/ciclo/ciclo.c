@@ -113,6 +113,13 @@ t_resultado_execute ejecutar_set(t_instruccion inst, t_registros* regs)
     if (ref.ptr == NULL) return ERROR;
     uint32_t valor = (uint32_t)atoi(inst.params[1]);
     memcpy(ref.ptr, &valor, ref.tamanio);
+    // Si la instrucción modificó el PC (SET PC n), NO hay que sumarle 1 al final
+    // del ciclo (nota al pie del enunciado). Sin esto, "SET PC 0" deja el PC en 1
+    // en vez de 0 y, bajo desalojos por quantum, el loop se desincroniza y el PC
+    // se va de rango (los procesos de puro NOOP terminan en SEG_FAULT).
+    if (strcmp(inst.params[0], "PC") == 0) {
+        return CONTINUAR_SIN_PC;
+    }
     return CONTINUAR;
 }
  

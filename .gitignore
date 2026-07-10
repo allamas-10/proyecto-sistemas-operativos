@@ -70,6 +70,8 @@ Mkfile.old
 dkms.conf
 pruebas/servidor_prueba.c
 
-# Guiones de coloquio (uso personal, no se pushean)
+# Guiones de coloquio y docs internos (uso personal, no se pushean)
 GUION_COLOQUIO.*
-BUGS__Y_CORRECCIONES_UNIFICADO.md
+BUGS_Y_CORRECCIONES_UNIFICADO.md
+INFORME_PRUEBAS_FINALES.md
+CAMBIOS_PRUEBAS_FINALES.md
