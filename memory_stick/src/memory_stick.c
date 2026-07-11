@@ -186,14 +186,21 @@ void *atender_cpu(void *arg) {
     recv(socket_cpu, &tamanio_payload, sizeof(uint32_t), MSG_WAITALL);
     t_buffer *buffer_handshake = buffer_create(tamanio_payload);
     recv(socket_cpu, buffer_handshake->stream, tamanio_payload, MSG_WAITALL);
-    uint32_t id_cpu = buffer_read_uint32(buffer_handshake);
+    uint32_t id_cliente = buffer_read_uint32(buffer_handshake);
     buffer_destroy(buffer_handshake);
 
-    // Log obligatorio del enunciado
-    log_info(logger, "## CPU %u Conectada", id_cpu);
+    /* KM se conecta con el mismo handshake OP_CPU pero id=UINT32_MAX (reservado). */
+    const bool es_kernel_memory = (id_cliente == UINT32_MAX);
+    const char *nombre_cliente = es_kernel_memory ? "Kernel Memory" : "CPU";
+
+    if (es_kernel_memory) {
+        log_info(logger, "## Kernel Memory Conectado");
+    } else {
+        log_info(logger, "## CPU %u Conectada", id_cliente);
+    }
 
     // --- LOOP DE OPERACIONES ---
-    // Esperamos pedidos de esta CPU hasta que se desconecte (recv devuelve <= 0)
+    // Esperamos pedidos de esta CPU/KM hasta que se desconecte (recv devuelve <= 0)
     op_code operacion;
     while (recv(socket_cpu, &operacion, sizeof(op_code), MSG_WAITALL) > 0) {
 
@@ -218,18 +225,30 @@ void *atender_cpu(void *arg) {
 
             // Validamos que no se salga del rango de este Memory Stick
             if (direccion_fisica + cantidad_bytes > tam_total) {
-                log_error(logger, "CPU %u: lectura fuera de rango (dir=%u tam=%u total=%u)",
-                          id_cpu, direccion_fisica, cantidad_bytes, tam_total);
+                if (es_kernel_memory) {
+                    log_error(logger, "Kernel Memory: lectura fuera de rango (dir=%u tam=%u total=%u)",
+                              direccion_fisica, cantidad_bytes, tam_total);
+                } else {
+                    log_error(logger, "CPU %u: lectura fuera de rango (dir=%u tam=%u total=%u)",
+                              id_cliente, direccion_fisica, cantidad_bytes, tam_total);
+                }
                 break;
             }
 
             // Simulamos la latencia del hardware (enunciado: "antes de contestar")
             usleep(memory_delay_ms * 1000);
 
-            log_info(logger,
-                     "## Lectura de %u bytes - Dir. Física: %u - Rango: [%u..%u) - CPU %u",
-                     cantidad_bytes, direccion_fisica, direccion_fisica,
-                     direccion_fisica + cantidad_bytes, id_cpu);
+            if (es_kernel_memory) {
+                log_info(logger,
+                         "## Lectura de %u bytes - Dir. Física: %u - Rango: [%u..%u) - Kernel Memory",
+                         cantidad_bytes, direccion_fisica, direccion_fisica,
+                         direccion_fisica + cantidad_bytes);
+            } else {
+                log_info(logger,
+                         "## Lectura de %u bytes - Dir. Física: %u - Rango: [%u..%u) - CPU %u",
+                         cantidad_bytes, direccion_fisica, direccion_fisica,
+                         direccion_fisica + cantidad_bytes, id_cliente);
+            }
             log_hex_preview("## Contenido leído del segmento físico", buffer_fisico + direccion_fisica,
                             cantidad_bytes);
 
@@ -253,8 +272,13 @@ void *atender_cpu(void *arg) {
 
             // Validamos que no se salga del rango de este Memory Stick
             if (direccion_fisica + cantidad_bytes > tam_total) {
-                log_error(logger, "CPU %u: escritura fuera de rango (dir=%u tam=%u total=%u)",
-                          id_cpu, direccion_fisica, cantidad_bytes, tam_total);
+                if (es_kernel_memory) {
+                    log_error(logger, "Kernel Memory: escritura fuera de rango (dir=%u tam=%u total=%u)",
+                              direccion_fisica, cantidad_bytes, tam_total);
+                } else {
+                    log_error(logger, "CPU %u: escritura fuera de rango (dir=%u tam=%u total=%u)",
+                              id_cliente, direccion_fisica, cantidad_bytes, tam_total);
+                }
                 free(datos_a_escribir);
                 break;
             }
@@ -262,10 +286,17 @@ void *atender_cpu(void *arg) {
             // Simulamos la latencia del hardware (enunciado: "antes de contestar")
             usleep(memory_delay_ms * 1000);
 
-            log_info(logger,
-                     "## Escritura de %u bytes - Dir. Física: %u - Rango: [%u..%u) - CPU %u",
-                     cantidad_bytes, direccion_fisica, direccion_fisica,
-                     direccion_fisica + cantidad_bytes, id_cpu);
+            if (es_kernel_memory) {
+                log_info(logger,
+                         "## Escritura de %u bytes - Dir. Física: %u - Rango: [%u..%u) - Kernel Memory",
+                         cantidad_bytes, direccion_fisica, direccion_fisica,
+                         direccion_fisica + cantidad_bytes);
+            } else {
+                log_info(logger,
+                         "## Escritura de %u bytes - Dir. Física: %u - Rango: [%u..%u) - CPU %u",
+                         cantidad_bytes, direccion_fisica, direccion_fisica,
+                         direccion_fisica + cantidad_bytes, id_cliente);
+            }
             log_hex_preview("## Datos recibidos para escribir", datos_a_escribir, cantidad_bytes);
 
             // Copiamos los datos al buffer físico en la dirección indicada
@@ -280,14 +311,18 @@ void *atender_cpu(void *arg) {
             enviar_cod_op(socket_cpu, OP_MS_OK_ESCRITURA);
 
         } else {
-            log_warning(logger, "CPU %u: operación desconocida (%d)", id_cpu, (int)operacion);
+            log_warning(logger, "%s: operación desconocida (%d)", nombre_cliente, (int)operacion);
             buffer_destroy(buffer_entrada);
             break;
         }
     }
 
-    // La CPU se desconectó (recv devolvió <= 0 o salimos del loop por error)
-    log_warning(logger, "CPU %u desconectada", id_cpu);
+    // El cliente se desconectó (recv devolvió <= 0 o salimos del loop por error)
+    if (es_kernel_memory) {
+        log_warning(logger, "Kernel Memory desconectado");
+    } else {
+        log_warning(logger, "CPU %u desconectada", id_cliente);
+    }
     close(socket_cpu);
     return NULL;
 }

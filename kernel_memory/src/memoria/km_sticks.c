@@ -136,8 +136,8 @@ static int stick_conectar(const char *ip, const char *port) {
     op_code resp;
     if (recv(fd, &resp, sizeof(op_code), MSG_WAITALL) <= 0) { close(fd); return -1; }
 
-    /* El MS espera un payload con el ID del cliente (usamos 0 porque somos KM). */
-    uint32_t km_id   = 0;
+    /* Id reservado para que el Memory Stick loguee "Kernel Memory" (no choca con CPU 0). */
+    uint32_t km_id   = UINT32_MAX;
     uint32_t id_size = sizeof(uint32_t);
     if (send(fd, &id_size, sizeof(uint32_t), 0) <= 0 ||
         send(fd, &km_id,   sizeof(uint32_t), 0) <= 0) {
