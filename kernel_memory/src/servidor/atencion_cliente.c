@@ -54,6 +54,29 @@ static void desregistrar_scheduler_fd(int fd, t_log *logger) {
       fd);
 }
 
+static void notificar_bsod_scheduler(t_log *logger) {
+  pthread_mutex_lock(&g_mtx_sch);
+  int sch = g_fd_sch;
+  pthread_mutex_unlock(&g_mtx_sch);
+
+  if (sch < 0) {
+    log_warning(logger, "Sin scheduler conectado; se descarta OP_NOTIF_BSOD");
+    return;
+  }
+
+  /* Solo op_code: el hilo de escucha del SCH no espera payload en OP_NOTIF_BSOD. */
+  pthread_mutex_lock(&g_mtx_envio_sch);
+  int ok = enviar_cod_op(sch, OP_NOTIF_BSOD);
+  pthread_mutex_unlock(&g_mtx_envio_sch);
+
+  if (ok == 0) {
+    log_error(logger,
+              "## Corrupción de memoria detectada - OP_NOTIF_BSOD enviada al Kernel Scheduler");
+  } else {
+    log_error(logger, "## No se pudo enviar OP_NOTIF_BSOD al Kernel Scheduler");
+  }
+}
+
 static void notificar_memoria_scheduler(int32_t delta_bytes, t_log *logger) {
   pthread_mutex_lock(&g_mtx_sch);
   int sch = g_fd_sch;
@@ -119,15 +142,6 @@ static int32_t positivo_mem_stick(uint32_t mem_bytes, t_log *logger) {
     return INT32_MAX;
   }
   return (int32_t)mem_bytes;
-}
-
-static int32_t negativo_mem_stick(uint32_t mem_bytes, t_log *logger) {
-  if (mem_bytes > (uint32_t)INT32_MAX) {
-    log_warning(logger, "Memoria a liberar > INT32_MAX; se notifica %" PRId32,
-                INT32_MIN);
-    return INT32_MIN;
-  }
-  return -(int32_t)mem_bytes;
 }
 
 static void atender_cpu(int fd, t_log *logger, configKernelMemory *cfg) {
@@ -276,10 +290,14 @@ static void atender_memory_stick_hasta_desconexion(int fd, t_log *logger,
   drenar_socket_hasta_cierre(fd);
   km_memoria_fisica_desregistrar_stick(stick_base, mem_bytes, logger);
   km_sticks_desregistrar(stick_base, logger);
-  notificar_memoria_scheduler(negativo_mem_stick(mem_bytes, logger), logger);
-  log_info(logger,
-           "## Memory Stick desconectado (FD %d); liberados %" PRIu32 " bytes",
-           fd, mem_bytes);
+
+  /* Desconexión de un stick en ejecución = corrupción de memoria (enunciado).
+   * Se notifica BSOD al Scheduler para que finalice todos los procesos y baje. */
+  log_error(logger,
+            "## Memory Stick desconectado (FD %d); liberados %" PRIu32
+            " bytes — corrupción de memoria",
+            fd, mem_bytes);
+  notificar_bsod_scheduler(logger);
   close(fd);
 }
 
